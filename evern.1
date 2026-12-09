@@ -1,0 +1,132 @@
+.Dd December 6, 2026
+.Dt EVERN 1
+.Os
+.Sh NAME
+.Nm evern
+.Nd plain, earthy, scrolling Wayland compositor built on neuswc
+.Sh SYNOPSIS
+.Nm swc-launch
+.Nm evern
+.Pp
+.Nm
+.Op Fl v
+.Sh DESCRIPTION
+.Nm
+is a small floating Wayland compositor written in C on top of the neuswc
+library.
+There is no tiling.
+The desktop is one endless plane: windows go where you put them, and each
+monitor looks at the plane through a viewport that you scroll and zoom.
+.Pp
+Every window is framed by two flat earth-toned borders, called
+.Em frames .
+.Nm
+has no status bar, no IPC, no audio or brightness handling, and no D-Bus or PipeWire dependency.
+Bind a key to a program instead.
+.Pp
+Start it from a virtual terminal:
+.Pp
+.Dl $ swc-launch evern
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl v
+Print the version and exit.
+.El
+.Sh THE PLANE
+Each monitor has its own viewport.
+.Bl -tag -width Ds
+.It Gliding
+Grab the empty desktop with the left button and drag: the plane follows the
+pointer.
+Release while moving and it keeps going, slowing to a stop.
+Each window lags behind its position, sways sideways and settles exactly on
+its plane coordinates.
+Release a moving window and it keeps its velocity, curving as it goes.
+Super+Alt and the arrow keys push the plane.
+The feel is set by
+.Va glide_drag ,
+.Va glide_swirl
+and
+.Va glide_max
+in
+.Pa config.h .
+.It Zoom
+.Ic zoom
+in, out or reset.
+Zoom resizes and repositions the windows; it cannot scale what a client has
+already drawn.
+.It Centering
+.Ic center
+puts the focused window in the middle of the viewport.
+Super+c does this by default.
+.El
+.Pp
+Windows that are completely off screen are hidden so they cost nothing to draw.
+.Sh THE PICKER
+Super+Shift+Tab opens
+.Dq resize which window? ,
+The resize picker is a small panel in the earth palette: a double frame border, numbered rows and
+the current window lit.
+Click a row or press its number (or Up, Down and Enter) to choose; Esc
+cancels.
+The chosen window is focused and its bottom-right corner follows the mouse;
+click to keep the size.
+The panel is drawn by
+.Nm evernpick ,
+which is installed beside
+.Nm
+and uses the built-in Spleen 8x16 font.
+.Pp
+.Sh THE FRAMES
+A thin inner frame sits next to the window and a wider outer frame frames it.
+The focused window wears sand inside and tan outside; resting
+windows wear stone and dust.
+Fullscreen windows have no frames.
+Colors and widths are set in
+.Pa config.h .
+.Sh THE POINTER
+The pointer is Plan 9's rio arrow, black with a white edge by default, drawn
+by neuswc itself in the
+.Ic cursor
+and
+.Ic cursor_edge
+colors.
+Unless
+.Ic cursor_force
+is 0 it is shown over every program.
+.Sh ENVIRONMENT
+.Bl -tag -width XDG_RUNTIME_DIR
+.It Ev XDG_RUNTIME_DIR
+Where the Wayland socket is created.
+If it is unset or not writable,
+.Nm
+creates and uses
+.Pa /tmp/evern-UID
+instead.
+.It Ev WAYLAND_DISPLAY
+Set by
+.Nm
+for the programs it starts.
+.El
+.Sh PANELS
+A docked bar is not a window, so clicks in the strip it reserves go to the
+bar and never start a desktop grab.
+
+.Sh CONFIGURATION
+There is no configuration file.
+Copy
+.Pa config.def.h
+to
+.Pa config.h
+in the source directory, edit it, rebuild and restart.
+It holds colors, widths, gliding, the key, mouse and wheel bindings, the
+programs started with the session.
+.Sh SEE ALSO
+.Xr bemenu 1 ,
+.Xr foot 1
+.Sh AUTHORS
+Sajid Vinayak Ramnarine.
+.Sh LIMITATIONS
+Gliding animates at a fixed 60 frames a second.
+Zoom resizes windows in steps; it cannot scale what a client has drawn.

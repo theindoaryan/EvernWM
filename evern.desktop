@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Evern
+Comment=A plain, earthy Wayland compositor
+Exec=swc-launch evern
+Type=Application
+DesktopNames=Evern
