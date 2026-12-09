@@ -1,18 +1,18 @@
-# Evern
+# EvernWM (Evern)
 
-A plain, earthy Wayland compositor on [neuswc](https://git.sr.ht/~shrub900/neuswc).
-Small on purpose: C99, no D-Bus, no PipeWire, no status bar, no tiling.
+Evern is a plain, earthy Wayland compositor on [neuswc](https://git.sr.ht/~shrub900/neuswc).
+Evern aims to be small  on purpose, avoiding the architectural bloat/slop Xorg carries. EvernWM is C99, and doesn't pull in extra bloat like Dbus, pipewire etc.
 
-The desktop is one **endless plane**. Windows go where you put them; each
-monitor looks at the plane through a viewport you glide across and zoom. Every
-window wears **frames**: a thin inner border and a wider outer one in flat
-earth tones, a strong tan when focused and pale dust when resting.
+The desktop is one endless canvas. Windows go where you put them and they float each
+monitor looks at the plane through a viewport so you glide across and zoom. Every
+window wears frames which is  a thin inner border and a wider outer one in pale
+earthy beige tones. Frames was inspired by Plan9's window borders.
 
-Version 0.1.
+Evern Version 0.1.
 
 ## Install (Alpine, gnuless)
 
-Pure LLVM on musl (clang, lld, compiler-rt); no gcc, no GNU binutils.
+It is pure LLVM on musl (clang, lld, compiler-rt); it doesn't use binutils or any other GNU stuff. This may be good for purists who are against GNU.
 
 ```sh
 sh scripts/alpine-setup.sh
@@ -20,13 +20,13 @@ sh scripts/alpine-setup.sh
 
 That installs the dependencies (including `bemenu`, `pulseaudio` and `mandoc`),
 builds neuwld and neuswc, then Evern with `bmake`, and installs with `doas`.
-For later changes to Evern itself:
+For later changes to Evern itself. It is intended for Alpine Linux users (Like me LOL) but other users who use other linux distros can pull in the dependencies and compile it using bmake of course.
 
 ```sh
 bmake && doas bmake install
 ```
 
-Start from a TTY:
+Start Evern from a TTY:
 
 ```sh
 swc-launch evern
@@ -36,10 +36,10 @@ Docs: `man evern`.
 
 ## Configuration: `config.h`
 
-Compiled in, like dwm. The first `bmake` copies `config.def.h` to `config.h`;
+Configuration is compiled in, like dwm, I like the idea of editing a config in C just like DWM but I kind of dislike DWM for using X11. The first `bmake` copies `config.def.h` to `config.h`;
 edit that, then `bmake && doas bmake install` and restart Evern. It holds
 colors, frame widths, gliding, keys, mouse, wheel and programs to start with
-the session:
+the session via defaults.
 
 ```c
 { MOD,         "Return", "spawn", "foot" },
@@ -83,7 +83,7 @@ Feel, in `config.h`: `glide_drag` (ms for the speed to fall to a third), `glide_
 (percent of sideways sway on windows; 0 is a plain glide), `glide_max`.
 
 ## Status bar
-
+-No status bar yet. I am currently developing one but I have to catch up on school anyways.But the Bar will be a separate project you can install on top of Evern or any other Wayland window managers (Will be free of wlr-layer-shell btw)
 
 ## Limitations
 
