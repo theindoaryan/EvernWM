@@ -11,15 +11,14 @@
  * make it fire on a double tap (second press within 500 ms). */
 
 /* ---- palette: flat Plan 9 earth ---- */
-#define SAND     0xe2d5c3
-#define TAN      0x9c8467
-#define STONE    0xd8cfc0
-#define DUST     0xb9ad9a
+#define RIOBACK  0x9b8271
+#define BORDER   0x8c7a64
+#define LTITLE   0x7e6249
+#define TITLE    0x5a3d2b
 #define PAPER    0xf5efe5
 #define INK      0x5d534a
-#define MOSS     0x7fa189
-#define DEEPMOSS 0x2f3b33
-#define WHITE    0xffffff
+#define MENUHI   0x3d5e3d
+#define MENUHTXT 0xecf1e9
 
 #define MOD   SWC_MOD_LOGO      /* Super */
 #define ALT   SWC_MOD_ALT
@@ -28,23 +27,23 @@
 
 static const struct cfg cfgdef = {
 	/* frames: the thin double border around every window */
-	.frame_inner = SAND,
-	.frame_outer = TAN,
-	.rest_inner = STONE,
-	.rest_outer = DUST,
+	.frame_inner = LTITLE,
+	.frame_outer = TITLE,
+	.rest_inner = RIOBACK,
+	.rest_outer = BORDER,
 	.inner_w = 1,
 	.outer_w = 2,
 
 	/* run prompt (bemenu) and resize picker colors */
 	.menu_bg = PAPER,
 	.menu_fg = INK,
-	.menu_hl = MOSS,
-	.menu_hlfg = DEEPMOSS,
+	.menu_hl = MENUHI,
+	.menu_hlfg = MENUHTXT,
 	.font = "spleen 12",    /* pango name: "Spleen 12" is 8x16, "Spleen 18" 12x24 */
 
 	/* pointer: Plan 9 style, drawn in these two colors */
 	.cursor = 0x000000,
-	.cursor_edge = WHITE,
+	.cursor_edge = PAPER,
 	.cursor_size = 32,      /* multiples of 16 scale cleanly */
 	.cursor_force = 1,      /* 1: this pointer everywhere, 0: programs pick */
 

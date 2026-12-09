@@ -13,12 +13,8 @@
 
 #include "evern.h"
 
-#define WAKE_MAX 170.0      /* maximum lag behind the nominal position, screen px (soft cap) */
-#define ZETA     0.62       /* underdamped: a little overshoot before settling */
-
 static struct wl_event_source *src;
 static uint64_t last;
-static double flowt;        /* animation time in seconds; drives the sway */
 static bool animating;
 
 uint64_t
@@ -92,13 +88,9 @@ static bool
 ride(struct client *c, double dt)
 {
 	double f = exp(-dt / ((double)cfg.glide_drag / 1000.0));
-	double a = cfg.glide_swirl / 100.0 * 0.9 *
-	    sin(flowt * 0.8 + c->fpx * 0.002 + c->fpy * 0.003) * dt;
-	double vx = c->gvx * cos(a) - c->gvy * sin(a);
-	double vy = c->gvx * sin(a) + c->gvy * cos(a);
 
-	c->gvx = vx * f;
-	c->gvy = vy * f;
+	c->gvx *= f;
+	c->gvy *= f;
 	c->fpx += c->gvx * dt;
 	c->fpy += c->gvy * dt;
 	c->wx = (int)lround(c->fpx);
@@ -107,59 +99,6 @@ ride(struct client *c, double dt)
 	    fabs(c->gvy) < 12.0 * 100.0 / c->mon->zoom)
 		c->gliding = false;
 	return c->gliding;
-}
-
-/* window follower: a spring toward the window's nominal screen position, */
-static bool
-wake(struct client *c, double dt)
-{
-	const struct monitor *m = c->mon;
-	double sx = (c->wx - m->vx) * m->zoom / 100.0;
-	double sy = (c->wy - m->vy) * m->zoom / 100.0;
-	double w = 13.0 - 7.0 * fmin(1.0, (double)c->ww * c->wh / 1.0e6);
-	double k, vx, vy, ox, oy, n;
-
-	if (!c->wet) {
-		c->dx = c->sx = sx;
-		c->dy = c->sy = sy;
-		c->dvx = c->dvy = 0;
-		c->wet = true;
-	}
-	vx = (sx - c->sx) / dt;
-	vy = (sy - c->sy) / dt;
-	c->sx = sx;
-	c->sy = sy;
-	vx = vx > 12000 ? 12000 : vx < -12000 ? -12000 : vx;
-	vy = vy > 12000 ? 12000 : vy < -12000 ? -12000 : vy;
-	k = cfg.glide_swirl / 100.0 * 0.3 * w *
-	    sin(flowt * 1.7 + c->wx * 0.003 + c->wy * 0.005);
-	c->dvx += (w * w * (sx - c->dx) - 2 * ZETA * w * c->dvx - k * vy) * dt;
-	c->dvy += (w * w * (sy - c->dy) - 2 * ZETA * w * c->dvy + k * vx) * dt;
-	c->dx += c->dvx * dt;
-	c->dy += c->dvy * dt;
-	ox = c->dx - sx;
-	oy = c->dy - sy;
-	n = hypot(ox, oy);
-	if (n > 4 * WAKE_MAX) {         /* hard limit on how far a window can lag */
-		c->dx = sx + ox * 4 * WAKE_MAX / n;
-		c->dy = sy + oy * 4 * WAKE_MAX / n;
-	}
-	if (n > 0.01) {                 /* soft-cap large lags */
-		double f = WAKE_MAX * tanh(n / WAKE_MAX) / n;
-
-		ox *= f;
-		oy *= f;
-	}
-	if (n < 0.35 && fabs(c->dvx) < 4 && fabs(c->dvy) < 4 &&
-	    fabs(vx) < 4 && fabs(vy) < 4) {   /* at rest: snap to the exact position */
-		c->dx = sx;
-		c->dy = sy;
-		c->dvx = c->dvy = c->ox = c->oy = 0;
-		return false;
-	}
-	c->ox = ox;
-	c->oy = oy;
-	return true;
 }
 
 static int
@@ -175,7 +114,6 @@ tick(void *data)
 	(void)data;
 	last = t;
 	dt = dt > 0.05 ? 0.05 : dt < 0.001 ? 0.001 : dt;
-	flowt += dt;
 	for (m = monitors; m; m = m->next) {
 		busy |= plane(m, dt);
 	}
@@ -185,7 +123,6 @@ tick(void *data)
 			continue;
 		if (c->gliding)
 			busy |= ride(c, dt);
-		busy |= wake(c, dt);
 		place(c);
 	}
 	animating = busy;
