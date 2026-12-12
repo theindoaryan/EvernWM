@@ -3,16 +3,16 @@
 Evern is a plain, earthy Wayland compositor on [neuswc](https://git.sr.ht/~shrub900/neuswc).
 Evern aims to be small  on purpose, avoiding the architectural bloat/slop Xorg carries. EvernWM is C99, and doesn't pull in extra bloat like Dbus, pipewire etc.
 
-The desktop is one endless canvas. Windows go where you put them and they float each
-monitor looks at the plane through a viewport so you glide across and zoom. Every
-window wears frames which is  a thin inner border and a wider outer one in pale
-earthy beige tones. Frames was inspired by Plan9's window borders.
+The desktop is one endless canvas like HevelWM. Windows go where you put them and they float each
+monitor looks at the desktop through a viewport so you glide across and zoom. Every
+window wears frames similar to Plan9 Rio's colour borders which is  a thin inner border and a wider outer one in pale
+earthy beige tones. It is recolorable though, but that beige-like color is the defaults for now.
 
-Evern Version 0.1.
+Evern Version 0.1 (Might do updates when I have more time outside of School)
 
 ## Install (Alpine, gnuless)
 
-It is pure LLVM on musl (clang, lld, compiler-rt); it doesn't use binutils or any other GNU stuff. This may be good for purists who are against GNU.
+It is pure LLVM on musl (clang, lld, compiler-rt) it doesn't use binutils or any other GNU shit. This may be good for purists who are against GNU.
 
 ```sh
 sh scripts/alpine-setup.sh
@@ -68,11 +68,11 @@ There is no reload: change `config.h`, rebuild and restart.
 
 ## Gliding
 
-Gliding is the plane's inertia plus a damped lag on every window.
+Gliding is the desktop inertia on every window.
 
-Mouse, rio style: drag the empty desktop with the left button and the plane
+Mouse is rio styled: You drag the empty desktop with the left button and the plane
 follows the pointer exactly; release while moving and it keeps going, slowing
-to a stop. Windows lag behind their position (big ones more), sway sideways,
+to a stop. Windows lag behind their position (big ones more, yes it was intended), sway sideways,
 overshoot slightly and settle exactly on their plane coordinates.
 Super+Left drags a window; release it while moving and it keeps its velocity,
 curving as it goes. Super+Right pulls a window's nearest corner. A tap on the
@@ -83,7 +83,7 @@ Feel, in `config.h`: `glide_drag` (ms for the speed to fall to a third), `glide_
 (percent of sideways sway on windows; 0 is a plain glide), `glide_max`.
 
 ## Status bar
--No status bar yet. I am currently developing one but I have to catch up on school anyways.But the Bar will be a separate project you can install on top of Evern or any other Wayland window managers (Will be free of wlr-layer-shell btw)
+-No status bar yet. I am currently developing one but I have to catch up on school anyways. But the Bar will be a separate project you can install on top of Evern or any other Wayland window managers (will be free of wlr-layer-shell btw)
 
 ## Limitations
 
