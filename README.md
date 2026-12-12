@@ -1,7 +1,7 @@
 # EvernWM (Evern)
 
-Evern is a plain, earthy Wayland compositor on [neuswc](https://git.sr.ht/~shrub900/neuswc).
-Evern aims to be small  on purpose, avoiding the architectural bloat/slop Xorg carries. EvernWM is C99, and doesn't pull in extra bloat like Dbus, pipewire etc.
+Evern is a plain, earthy Wayland compositor on [neuswc](https://git.sr.ht/~shrub900/neuswc). I chose Neuswc because Wlroots is too systemd-centric and is just shit in my opinion.
+Evern aims to be small  on purpose, avoiding the architectural bloat/slop Xorg carries. EvernWM is C99, and doesn't pull in extra bloat like Dbus, pipewire etc. 
 
 The desktop is one endless canvas like HevelWM. Windows go where you put them and they float each
 monitor looks at the desktop through a viewport so you glide across and zoom. Every
