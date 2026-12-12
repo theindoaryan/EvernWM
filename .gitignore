@@ -1,3 +1,6 @@
 evern
 *.o
 config.h
+evernpick
+xdg-shell-client-protocol.h
+xdg-shell-protocol.c

@@ -22,6 +22,10 @@ say() { printf '\033[38;5;179m==>\033[0m %s\n' "$*"; }
 [ -f "$ROOT/evern.c" ] || { echo "run this from the Evern repository root" >&2; exit 1; }
 command -v doas >/dev/null 2>&1 || { echo "doas is required (apk add doas)" >&2; exit 1; }
 
+# Make doas remember the password, or every doas call below prompts again.
+say "setting doas to remember your password (persist)"
+doas sh -c 'conf=/etc/doas.d/doas.conf; [ -d /etc/doas.d ] || conf=/etc/doas.conf; grep -q "^permit.*persist" "$conf" 2>/dev/null || echo "permit persist :wheel" >> "$conf"' || say "could not set doas persist; you will be asked for your password more than once"
+
 say "installing packages"
 doas apk add --no-cache \
 	bmake clang lld llvm compiler-rt musl-dev linux-headers git pkgconf meson samurai \
@@ -32,22 +36,26 @@ doas apk add --no-cache \
 
 # Input without dbus: libinput finds keyboards and mice through udev, so udevd
 # must be running; your user needs the input and video groups, and swc-launch
-# needs setuid root.
+# needs setuid root. One doas call, and failures are shown, not hidden.
 say "setting up input (udev, groups)"
-doas setup-devd udev >/dev/null 2>&1 || true
+doas sh -s "$(id -un)" <<'INPUT'
+user=$1
+warn() { echo "warning: $*" >&2; }
+setup-devd udev || warn "setup-devd udev failed"
 for svc in udev udev-trigger udev-settle; do
-	doas rc-update add "$svc" sysinit >/dev/null 2>&1 || true
-	doas rc-service "$svc" start >/dev/null 2>&1 || true
+rc-update add "$svc" sysinit || warn "rc-update add $svc failed"
+rc-service "$svc" start || warn "rc-service $svc start failed"
 done
-doas rc-update add udev-postmount default >/dev/null 2>&1 || true
-doas rc-service udev-postmount start >/dev/null 2>&1 || true
-doas udevadm trigger --action=add >/dev/null 2>&1 || true
-doas udevadm settle >/dev/null 2>&1 || true
+rc-update add udev-postmount default || warn "rc-update add udev-postmount failed"
+rc-service udev-postmount start || warn "rc-service udev-postmount start failed"
+udevadm trigger --action=add || warn "udevadm trigger failed"
+udevadm settle || warn "udevadm settle failed"
 for grp in input video; do
-	if getent group "$grp" >/dev/null 2>&1; then
-		doas addgroup "$(id -un)" "$grp" >/dev/null 2>&1 || true
-	fi
+if getent group "$grp" >/dev/null 2>&1; then
+addgroup "$user" "$grp" || warn "addgroup $user $grp failed"
+fi
 done
+INPUT
 
 # Gnuless toolchain: clang + lld + compiler-rt + llvm binutils, on musl.
 # No gcc, no GNU ld, no libgcc.
