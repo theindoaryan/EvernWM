@@ -32,7 +32,7 @@ Start Evern from a TTY:
 swc-launch evern
 ```
 
-Docs: `man evern`.
+Docs (Not currently finished, for now users can just read this manpage) : `man evern`.
 
 ## Configuration: `config.h`
 
