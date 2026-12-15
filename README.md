@@ -22,7 +22,7 @@ That installs the dependencies (including `bemenu`, `pulseaudio` and `mandoc`),
 builds neuwld and neuswc, then Evern with `bmake`, and installs with `doas`.
 For later changes to Evern itself. It is intended for Alpine Linux users (Like me LOL) but other users who use other linux distros can pull in the dependencies and compile it using bmake of course.
 
-Note: Also I added a NixOS install script for NixOS users (This project hasn't even blown up yet and I am doing this shit)
+Note: Also I added a NixOS install script for NixOS users (This project hasn't even got popular and yet I am doing this shit)
 
 ```sh
 bmake && doas bmake install
