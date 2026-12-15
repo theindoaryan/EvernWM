@@ -1,0 +1,219 @@
+#!/bin/sh
+# Evern - NixOS setup
+#
+# Builds neuwld, neuswc and Evern with an LLVM-only toolchain (clang, lld,
+# compiler-rt, llvm binutils, bmake: no gcc, GNU ld or GNU make) inside a
+# nix-shell and installs them under ~/.local. Then it writes
+# /etc/nixos/evern.nix (groups, graphics, a setuid swc-launch wrapper, the
+# Spleen font) and runs nixos-rebuild switch.
+#
+# NixOS itself still ships glibc and a GNU userland; only the build is GNU-free.
+#
+# swc-launch is installed as a root-owned copy in /var/lib/evern and wrapped
+# setuid by NixOS; nothing in your home directory ever runs as root.
+#
+# Run from the repository root as your normal user (it calls sudo itself):
+#   sh scripts/nixos-setup.sh
+#
+# Needs NixOS 24.11 or newer with a channel-based /etc/nixos/configuration.nix.
+set -eu
+
+PREFIX=${PREFIX:-$HOME/.local}
+BUILD=${XDG_CACHE_HOME:-$HOME/.cache}/evern-build
+NIXOS_DIR=${NIXOS_DIR:-/etc/nixos}
+NEUWLD_URL=https://git.sr.ht/~shrub900/neuwld
+NEUSWC_URL=https://git.sr.ht/~shrub900/neuswc
+ROOT=${ROOT:-$(pwd)}
+SELF=$ROOT/scripts/nixos-setup.sh
+export PREFIX BUILD ROOT
+
+say() { printf '\033[38;5;137m==>\033[0m %s\n' "$*"; }
+die() { echo "$*" >&2; exit 1; }
+
+# Everything that compiles runs here, inside the nix-shell.
+build() {
+    cd "$ROOT"
+
+    # Linker choices go in CC_LD / LDFLAGS, never inside CC: clang warns about
+    # link-only flags on compile-only runs, and meson's -Werror probes then
+    # fail for every flag.
+    export CC=clang
+    export CC_LD=lld
+    export AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib STRIP=llvm-strip OBJCOPY=llvm-objcopy
+
+    # Use compiler-rt if this clang can link with it, else the default runtime.
+    t=$(mktemp -d)
+    printf 'int main(void) { return 0; }\n' > "$t/t.c"
+    if clang --rtlib=compiler-rt -fuse-ld=lld -o "$t/t" "$t/t.c" >/dev/null 2>&1; then
+        RTLIB=--rtlib=compiler-rt
+        say "runtime: compiler-rt"
+    else
+        RTLIB=
+        say "compiler-rt does not link here; using the default runtime"
+    fi
+    rm -rf "$t"
+
+    # nothing here is in /usr/lib, so bake the rpath into what we build
+    export LDFLAGS="$RTLIB -Wl,-rpath,$PREFIX/lib ${LDFLAGS:-}"
+    PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig:${PKG_CONFIG_PATH:-}
+    export PKG_CONFIG_PATH
+
+    mkdir -p "$BUILD"
+
+    say "building neuwld"
+    fetch "$NEUWLD_URL" "$BUILD/neuwld"
+    configure "$BUILD/neuwld" "$BUILD/build-neuwld"
+    meson compile -C "$BUILD/build-neuwld"
+    meson install -C "$BUILD/build-neuwld"
+
+    say "building neuswc"
+    fetch "$NEUSWC_URL" "$BUILD/neuswc"
+    configure "$BUILD/neuswc" "$BUILD/build-neuswc" \
+        -Dinput=libinput -Dxwayland=disabled -Dextra=true -Dexample=false
+    meson compile -C "$BUILD/build-neuswc"
+    meson install -C "$BUILD/build-neuswc"
+
+    say "building Evern"
+    bmake clean
+    bmake PREFIX="$PREFIX" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib"
+    bmake PREFIX="$PREFIX" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib" install
+
+    # swc-launch will run as root, so a copy of it must not search a directory
+    # you can write to: keep only the /nix/store entries of its rpath.
+    say "preparing swc-launch for the setuid wrapper"
+    cp "$PREFIX/bin/swc-launch" "$BUILD/swc-launch.safe"
+    rp=$(patchelf --print-rpath "$BUILD/swc-launch.safe")
+    keep=
+    oldifs=$IFS
+    IFS=:
+    for d in $rp; do
+        case $d in /nix/store/*) keep=${keep:+$keep:}$d ;; esac
+    done
+    IFS=$oldifs
+    patchelf --set-rpath "$keep" "$BUILD/swc-launch.safe"
+    if command -v ldd >/dev/null 2>&1 && ldd "$BUILD/swc-launch.safe" 2>&1 | grep -q 'not found'; then
+        die "swc-launch needs a library that is not in the Nix store; cannot make a safe wrapper"
+    fi
+}
+
+# configure srcdir builddir [options...]: meson setup, with the log tail on failure
+configure() {
+    src=$1; bld=$2; shift 2
+    rm -rf "$bld"
+    if ! meson setup "$bld" "$src" --prefix="$PREFIX" "$@"; then
+        echo "---- meson failed; last log lines ----" >&2
+        tail -n 25 "$bld/meson-logs/meson-log.txt" >&2
+        exit 1
+    fi
+}
+
+# fetch url dir
+fetch() {
+    if [ -d "$2/.git" ]; then git -C "$2" pull --ff-only; else git clone --depth 1 "$1" "$2"; fi
+}
+
+module() {
+    cat <<NIX
+# Written by Evern's scripts/nixos-setup.sh. Safe to delete if you drop Evern.
+{ pkgs, ... }:
+{
+  hardware.graphics.enable = true;
+  users.users.$USER.extraGroups = [ "input" "video" ];
+
+  # swc-launch has to be setuid root to open the DRM and input devices. The
+  # source is a root-owned copy, not the file in your home directory.
+  security.wrappers.swc-launch = {
+    setuid = true;
+    owner = "root";
+    group = "root";
+    source = "/var/lib/evern/swc-launch";
+  };
+
+  fonts.packages = [ pkgs.spleen ];
+
+  # The libraries Evern and neuswc were linked against. Listing them here keeps
+  # nix-collect-garbage from deleting what the binaries in $PREFIX need.
+  environment.systemPackages = with pkgs; [
+    foot bemenu
+    wayland libdrm libinput libxkbcommon pixman udev fontconfig freetype
+  ];
+}
+NIX
+}
+
+if [ "${1:-}" = build ]; then
+    build
+    exit 0
+fi
+
+[ -f "$ROOT/evern.c" ] || die "run this from the Evern repository root"
+command -v nixos-rebuild >/dev/null 2>&1 || die "this is not NixOS (nixos-rebuild not found)"
+command -v nix-shell >/dev/null 2>&1 || die "nix-shell not found"
+if command -v sudo >/dev/null 2>&1; then SUDO=sudo
+elif command -v doas >/dev/null 2>&1; then SUDO=doas
+else die "need sudo or doas"; fi
+USER=$(id -un)
+
+v=$(nixos-version)
+major=${v%%.*}
+rest=${v#*.}
+minor=${rest%%.*}
+minor=${minor%%[!0-9]*}
+case $major in *[!0-9]*|'') major=99;; esac
+case $minor in ''|*[!0-9]*) minor=0;; esac
+if [ "$major" -lt 24 ] || { [ "$major" -eq 24 ] && [ "$minor" -lt 11 ]; }; then
+    die "NixOS 24.11 or newer is required (found $v)"
+fi
+
+mkdir -p "$BUILD"
+cat > "$BUILD/shell.nix" <<'NIX'
+{ pkgs ? import <nixpkgs> {} }:
+(pkgs.mkShell.override { stdenv = pkgs.llvmPackages.stdenv; }) {
+  nativeBuildInputs = with pkgs; [
+    llvmPackages.lld llvmPackages.llvm
+    meson ninja pkg-config git bmake wayland-scanner patchelf
+  ];
+  buildInputs = with pkgs; [
+    wayland wayland-protocols libdrm libinput libxkbcommon pixman udev
+    fontconfig freetype llvmPackages.compiler-rt
+  ];
+}
+NIX
+
+say "building inside nix-shell (this takes a few minutes)"
+nix-shell "$BUILD/shell.nix" --run "sh '$SELF' build"
+
+[ -f "$BUILD/swc-launch.safe" ] || die "build finished but swc-launch is missing"
+
+say "installing the root-owned swc-launch copy"
+$SUDO install -d -m 755 /var/lib/evern
+$SUDO install -m 755 "$BUILD/swc-launch.safe" /var/lib/evern/swc-launch
+
+# ~/.local/bin goes last: the setuid wrapper in /run/wrappers/bin must win.
+for f in "$HOME/.profile" "$HOME/.bash_profile"; do
+    [ "$f" = "$HOME/.profile" ] || [ -f "$f" ] || continue
+    grep -qs '# evern' "$f" || printf '\n# evern\ncase ":$PATH:" in *":%s/bin:"*) ;; *) PATH="$PATH:%s/bin" ;; esac\nexport PATH\n' "$PREFIX" "$PREFIX" >> "$f"
+done
+
+say "writing $NIXOS_DIR/evern.nix"
+module | $SUDO tee "$NIXOS_DIR/evern.nix" >/dev/null
+
+if [ -e "$NIXOS_DIR/flake.nix" ]; then
+    say "this system uses flakes: add ./evern.nix to your host's modules, then run"
+    say "  sudo nixos-rebuild switch --flake $NIXOS_DIR#<host>"
+    exit 0
+fi
+
+if ! grep -qs 'evern\.nix' "$NIXOS_DIR/configuration.nix"; then
+    [ -e "$NIXOS_DIR/configuration.nix.bak-evern" ] || \
+        $SUDO cp "$NIXOS_DIR/configuration.nix" "$NIXOS_DIR/configuration.nix.bak-evern"
+    $SUDO sed -i 's|\./hardware-configuration\.nix|./hardware-configuration.nix ./evern.nix|' "$NIXOS_DIR/configuration.nix"
+    grep -qs 'evern\.nix' "$NIXOS_DIR/configuration.nix" || \
+        die "could not edit configuration.nix; add ./evern.nix to its imports, then run: sudo nixos-rebuild switch"
+fi
+
+say "running nixos-rebuild switch"
+$SUDO nixos-rebuild switch
+
+say "log out and back in (or reboot) so the new groups apply, then from a TTY run:  swc-launch evern"
+say "read the docs:  man evern"
