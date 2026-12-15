@@ -1,6 +1,6 @@
 # EvernWM (Evern)
 
-Evern is a plain, earthy Wayland compositor on [neuswc](https://git.sr.ht/~shrub900/neuswc). I chose Neuswc because Wlroots is too systemd-centric and is just shit in my opinion.
+Evern is a plain, minimal Wayland compositor on [neuswc](https://git.sr.ht/~shrub900/neuswc). I chose Neuswc because Wlroots is too systemd-centric and is just shit in my opinion.
 Evern aims to be small  on purpose, avoiding the architectural bloat/slop Xorg carries. EvernWM is C99, and doesn't pull in extra bloat like Dbus, pipewire etc. 
 
 The desktop is one endless canvas like HevelWM. Windows go where you put them and they float each
@@ -21,6 +21,8 @@ sh scripts/alpine-setup.sh
 That installs the dependencies (including `bemenu`, `pulseaudio` and `mandoc`),
 builds neuwld and neuswc, then Evern with `bmake`, and installs with `doas`.
 For later changes to Evern itself. It is intended for Alpine Linux users (Like me LOL) but other users who use other linux distros can pull in the dependencies and compile it using bmake of course.
+
+Note: Also I added a NixOS install script for NixOS users (This project hasn't even blown up yet and I am doing this shit)
 
 ```sh
 bmake && doas bmake install
