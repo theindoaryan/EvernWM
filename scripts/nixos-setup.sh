@@ -1,18 +1,18 @@
 #!/bin/sh
 # Evern - NixOS setup
 #
-# Builds neuwld, neuswc and Evern with an LLVM-only toolchain (clang, lld,
+# This shit builds neuwld, neuswc and Evern with an LLVM-only toolchain (clang, lld,
 # compiler-rt, llvm binutils, bmake: no gcc, GNU ld or GNU make) inside a
 # nix-shell and installs them under ~/.local. Then it writes
 # /etc/nixos/evern.nix (groups, graphics, a setuid swc-launch wrapper, the
 # Spleen font) and runs nixos-rebuild switch.
 #
-# NixOS itself still ships glibc and a GNU userland; only the build is GNU-free.
+# Even though NixOS uses Gnu utilites I tried to make it gnu-less even if NixOS itself still ships glibc and a GNU userland so only the build is GNU-free.
 #
 # swc-launch is installed as a root-owned copy in /var/lib/evern and wrapped
-# setuid by NixOS; nothing in your home directory ever runs as root.
+# setuid by NixOS nothing in your home directory ever runs as root.
 #
-# Run from the repository root as your normal user (it calls sudo itself):
+# Run from the repository root as your normal user (it calls sudo itself whereas the alpine script uses Doas):
 #   sh scripts/nixos-setup.sh
 #
 # Needs NixOS 24.11 or newer with a channel-based /etc/nixos/configuration.nix.
@@ -30,18 +30,14 @@ export PREFIX BUILD ROOT
 say() { printf '\033[38;5;137m==>\033[0m %s\n' "$*"; }
 die() { echo "$*" >&2; exit 1; }
 
-# Everything that compiles runs here, inside the nix-shell.
+# Everything that compiles runs here inside the nix-shell.
 build() {
     cd "$ROOT"
 
-    # Linker choices go in CC_LD / LDFLAGS, never inside CC: clang warns about
-    # link-only flags on compile-only runs, and meson's -Werror probes then
-    # fail for every flag.
+    
     export CC=clang
     export CC_LD=lld
-    export AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib STRIP=llvm-strip OBJCOPY=llvm-objcopy
-
-    # Use compiler-rt if this clang can link with it, else the default runtime.
+    export AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib STRIP=llvm-strip OBJCOPY=llvm-objcopy 
     t=$(mktemp -d)
     printf 'int main(void) { return 0; }\n' > "$t/t.c"
     if clang --rtlib=compiler-rt -fuse-ld=lld -o "$t/t" "$t/t.c" >/dev/null 2>&1; then
