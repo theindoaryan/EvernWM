@@ -76,7 +76,72 @@ build() {
     say "building Evern"
     bmake clean
     bmake PREFIX="$PREFIX" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib"
-    bmake PREFIX="$PREFIX" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib" install
+    # /etc is read-only on NixOS, so install into a staging dir and copy only
+    # what belongs under $PREFIX; the font config goes in evern.nix instead.
+    stage=$BUILD/stage
+    rm -rf "$stage"
+    bmake PREFIX="$PREFIX" DESTDIR="$stage" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib" install
+    mkdir -p "$PREFIX"
+    cp -R "$stage$PREFIX/." "$PREFIX/"
+
+    # EVERN_RPATH_ALL: lld leaves out Nix's library paths, so give every
+    # installed binary the /nix/store directory of each library it cannot find.
+    for f in "$PREFIX"/bin/evern "$PREFIX"/bin/evernpick "$PREFIX"/bin/swc-launch \
+             "$PREFIX"/bin/swcsnap "$PREFIX"/lib/libswc.so* "$PREFIX"/lib64/libswc.so* \
+             "$PREFIX"/lib/libneuwld*.so* "$PREFIX"/lib64/libneuwld*.so*; do
+        [ -f "$f" ] && [ ! -L "$f" ] || continue
+        rp=$(patchelf --print-rpath "$f" 2>/dev/null) || continue
+        add=
+        for lib in $(ldd "$f" 2>&1 | sed -n 's/^[[:space:]]*\(lib[^ ]*\) => not found.*/\1/p'); do
+            name=${lib#lib}
+            name=${name%%.so*}
+            cands="$(pkg-config --variable=libdir "$name" 2>/dev/null || true) $(pkg-config --variable=libdir "lib$name" 2>/dev/null || true) $(env | sed -n 's/^NIX_LDFLAGS[^=]*=//p')"
+            for d in $cands; do
+                d=${d#-L}
+                case $d in
+                /nix/store/*)
+                    if [ -e "$d/$lib" ]; then
+                        case ":$rp:$add:" in *":$d:"*) ;; *) add=${add:+$add:}$d ;; esac
+                        break
+                    fi
+                    ;;
+                esac
+            done
+        done
+        if [ -n "$add" ]; then
+            patchelf --set-rpath "${rp:+$rp:}$add" "$f"
+        fi
+    done
+
+    # evern-fix10: bake the Nix store library dirs into what we installed
+    say "fixing rpaths"
+    D=
+    for t in ${NIX_LDFLAGS:-}; do
+        case $t in
+            -L/nix/store/*)
+                d=${t#-L}
+                [ -d "$d" ] || continue
+                case ":$D:" in *":$d:"*) ;; *) D=${D:+$D:}$d ;; esac ;;
+        esac
+    done
+    for p in wayland-server libdrm libdrm_intel libdrm_nouveau libinput xkbcommon pixman-1 libudev fontconfig freetype2; do
+        d=$(pkg-config --variable=libdir "$p" 2>/dev/null) || continue
+        [ -d "$d" ] || continue
+        case ":$D:" in *":$d:"*) ;; *) D=${D:+$D:}$d ;; esac
+    done
+    RP="$PREFIX/lib:$D"
+    FIXFILES=$(find "$PREFIX" -type f \( -name evern -o -name evernpick -o -name 'libswc.so*' -o -name 'libneuwld.so*' \))
+    for f in $FIXFILES; do
+        patchelf --force-rpath --set-rpath "$RP" "$f"
+        echo "patched $f"
+    done
+    for f in $FIXFILES; do
+        if ldd "$f" 2>&1 | grep 'not found'; then
+            echo "still missing libraries in $f" >&2
+            echo "rpath was: $RP" >&2
+            exit 1
+        fi
+    done
 
     # swc-launch will run as root, so a copy of it must not search a directory
     # you can write to: keep only the /nix/store entries of its rpath.
@@ -90,6 +155,25 @@ build() {
         case $d in /nix/store/*) keep=${keep:+$keep:}$d ;; esac
     done
     IFS=$oldifs
+    # EVERN_RPATH_FIX: lld skips Nix's automatic rpath entries, so add the
+    # /nix/store directory of every library ldd cannot find. Candidates come
+    # from pkg-config and from the -L paths of the nix-shell.
+    for lib in $(ldd "$BUILD/swc-launch.safe" 2>&1 | sed -n 's/^[[:space:]]*\(lib[^ ]*\) => not found.*/\1/p'); do
+        name=${lib#lib}
+        name=${name%%.so*}
+        cands="$(pkg-config --variable=libdir "$name" 2>/dev/null || true) $(env | sed -n 's/^NIX_LDFLAGS[^=]*=//p')"
+        for d in $cands; do
+            d=${d#-L}
+            case $d in
+            /nix/store/*)
+                if [ -e "$d/$lib" ]; then
+                    case ":$keep:" in *":$d:"*) ;; *) keep=${keep:+$keep:}$d ;; esac
+                    break
+                fi
+                ;;
+            esac
+        done
+    done
     patchelf --set-rpath "$keep" "$BUILD/swc-launch.safe"
     if command -v ldd >/dev/null 2>&1 && ldd "$BUILD/swc-launch.safe" 2>&1 | grep -q 'not found'; then
         die "swc-launch needs a library that is not in the Nix store; cannot make a safe wrapper"
@@ -115,7 +199,7 @@ fetch() {
 module() {
     cat <<NIX
 # Written by Evern's scripts/nixos-setup.sh. Safe to delete if you drop Evern.
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 {
   hardware.graphics.enable = true;
   users.users.$USER.extraGroups = [ "input" "video" ];
@@ -126,10 +210,27 @@ module() {
     setuid = true;
     owner = "root";
     group = "root";
-    source = "/var/lib/evern/swc-launch";
+    source = "\${/var/lib/evern/swc-launch}";
   };
 
   fonts.packages = [ pkgs.spleen ];
+  fonts.fontconfig.allowBitmaps = lib.mkForce true;
+  fonts.fontconfig.defaultFonts.monospace = lib.mkForce [ "Spleen" ];
+  fonts.fontconfig.localConf = ''
+    <?xml version="1.0"?>
+    <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+    <fontconfig>
+    <selectfont>
+      <acceptfont>
+        <pattern><patelt name="family"><string>spleen</string></patelt></pattern>
+      </acceptfont>
+    </selectfont>
+    <alias binding="same">
+      <family>monospace</family>
+      <prefer><family>spleen</family></prefer>
+    </alias>
+    </fontconfig>
+  '';
 
   # The libraries Evern and neuswc were linked against. Listing them here keeps
   # nix-collect-garbage from deleting what the binaries in $PREFIX need.
