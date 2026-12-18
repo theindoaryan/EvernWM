@@ -36,29 +36,39 @@ Print the version and exit.
 .Sh THE PLANE
 Each monitor has its own viewport.
 .Bl -tag -width Ds
-.It Moving
+.It Gliding
 Grab the empty desktop with the left button and drag: the plane follows the
 pointer.
-Release while moving and it keeps going, slowing to a stop.
+Release while moving and it keeps going, slowing to a stop, and settles on a
+window that is near the middle of the screen.
+Super+wheel scrolls the plane (Super+Alt+wheel sideways); each notch adds
+speed, so it builds up and glides.
 Release a moving window and it is pushed: it slides and stops.
 Super+Alt and the arrow keys push the focused window.
 The feel is set by
-.Va branch_drag ,
-.Va branch_max
+.Va glide_drag ,
+.Va glide_max ,
+.Va glide_reach ,
+.Va glide_snap
 and
-.Va branch_reach
+.Va glide_wheel
 in
 .Pa config.h .
-.It Branches
-Shift+Mouse1, Super+grave or a middle tap on the empty desktop opens the branch
-overview: the real windows zoomed out to fit, joined by branches drawn over the
-desktop, and a ring for each tab.
-Click a window and the view eases to it; Esc or a right click puts the view
-back.
+.It Hopping
+Super+arrows (or h, j, k, l) focus the nearest window that way and glide the
+view onto it.
+.It Trails
+Shift+Mouse1, Super+grave or a middle tap on the empty desktop opens the
+survey: the real windows zoomed out to fit, a dotted plane grid with rulers, a
+number on each window for how recently you used it, the trail you walked from
+window to window in crawling, fading dashes, a ring for each tab, and a dashed
+box where the screen was.
+Click a window, press its number or use the arrows and Enter, and the view
+glides to it; Esc or a right click puts the view back.
 See
-.Xr evern-branching 7 .
+.Xr evern-trails 7 .
 .It Linking
-Shift+Mouse2 or Super+Shift+grave opens the overview for linking: click two
+Shift+Mouse2 or Super+Shift+grave opens the survey for linking: click two
 windows to link them into a tab, again to unlink.
 There are at most four tabs.
 Shift+wheel steps through them; a small strip names the apps in the tab.
@@ -79,7 +89,7 @@ Windows that are completely off screen are hidden so they cost nothing to draw.
 .Sh THE PICKER
 Super+Shift+Tab opens
 .Dq resize which window? ,
-the same map as the branch overview without branches; click a window (or press its digit) to choose; Esc cancels.
+the same map as the survey without the trail; click a window (or press its digit) to choose; Esc cancels.
 The chosen window is focused and its bottom-right corner follows the mouse;
 click to keep the size.
 The maps are drawn by
@@ -130,15 +140,15 @@ Copy
 to
 .Pa config.h
 in the source directory, edit it, rebuild and restart.
-It holds colors, widths, branching, the key, mouse and wheel bindings, the
+It holds colors, widths, gliding, trails, the key, mouse and wheel bindings, the
 programs started with the session.
 .Sh SEE ALSO
-.Xr evern-branching 7 ,
+.Xr evern-trails 7 ,
 .Xr evern-linking 7 ,
 .Xr bemenu 1 ,
 .Xr foot 1
 .Sh AUTHORS
 Sajid Vinayak Ramnarine.
 .Sh LIMITATIONS
-Branching animates at a fixed 60 frames a second.
+Gliding animates at a fixed 60 frames a second.
 Zoom resizes windows in steps; it cannot scale what a client has drawn.

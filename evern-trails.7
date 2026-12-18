@@ -1,0 +1,157 @@
+.Dd December 2026
+.Dt EVERN-TRAILS 7
+.Os
+.Sh NAME
+.Nm evern-trails
+.Nd gliding, hopping and the survey on Evern's infinite desktop
+.Sh DESCRIPTION
+.Nm evern
+has no workspaces and no tiling.
+The desktop is one unbounded plane, every window sits at its own place on it,
+and the screen is a viewport you move across the plane and zoom.
+Everything about moving it is gliding: the viewport coasts, eases and snaps,
+windows can be pushed across the plane, and you can hop from window to window.
+The survey shows the whole plane at once, with the trail you walked across it.
+.Pp
+Linking, which groups windows into tabs, is described in
+.Xr evern-linking 7 .
+.Sh GLIDING
+.Bl -tag -width Ds
+.It Drag the empty desktop
+With the left button.
+The plane follows the pointer exactly.
+Release while moving and it keeps going, slowing to a stop.
+.It Super+wheel
+Scroll the plane up and down; Super+Alt+wheel scrolls it sideways.
+Each notch adds speed, so a few in a row pile up and then glide to a stop.
+Trackpads scroll the same way.
+.It Super+Left drag
+Moves a window.
+Release it while moving and it is pushed: it keeps its velocity and slides to
+a stop.
+.It Super+Alt+arrows
+Push the focused window the same way.
+.It Super+Ctrl+wheel
+Zoom.
+Windows are resized to match; Evern cannot scale what a program has already
+drawn.
+.El
+.Pp
+A coast that is nearly stopped, with a window close to the middle of the
+screen, does not stop short: the plane eases the last stretch and settles
+with that window centered, like scroll snapping.
+Coasting that ends far from every window is left alone, and so is a plain drag.
+.Sh HOPPING
+Super+arrows (or Super+h, j, k and l) hop: the nearest window in that
+direction is focused and the view glides onto it.
+Nearest counts a sideways miss double, so a hop keeps to its row or column when
+there is one.
+There is no wrapping; with no window that way, nothing happens.
+.Sh THE SURVEY
+Shift+Mouse1 (or Super+grave, or a middle tap on the empty desktop) opens the
+survey.
+The real windows are zoomed out until all of them fit, each at its place on the
+plane, and
+.Nm evernpick
+draws over them, in the same flat earth colors as the frames:
+.Bl -bullet
+.It
+a dotted grid of the plane at its real scale, with a plus at every major line,
+and rulers along the top and left edges that name the plane coordinates, so you
+can read how far apart things are.
+The origin is marked
+.Dq 0,0
+when it is on screen.
+.It
+a number on every window.
+It is how recently you used it: 1 is the focused window, 2 the one before, and
+so on.
+It is also the key that goes there.
+.It
+the trail: an arc from each window to the one you used after it, drawn in
+dashes that crawl toward the newer window, with an arrowhead where each arc
+meets it.
+Older legs fade by dithering, the way rio draws grey, so the newest part of the
+path is the strongest.
+The trail covers the last twelve windows.
+.It
+a dashed box, the way rio shows a sweep, where the screen was when you opened
+the survey, tagged
+.Dq was here .
+.It
+a ring for every tab, and its tab number
+.Pq Dq T1
+beside the window's own number.
+.It
+an outline on the focused window, and on the one under the pointer or chosen
+with the keyboard.
+.El
+.Pp
+Everything is drawn behind the windows, never across them.
+Windows pushed far away are on the survey too.
+.Pp
+Click a window, press its number (1 to 9), or move with the arrow keys (or h, j,
+k, l) and press Enter.
+The view returns to where it was and glides to that window.
+Esc or a right click closes the survey and puts the view back.
+.Sh THE MOTION
+The survey is not still, but the motion is held back on purpose.
+The dashes of the trail crawl at 30 pixels a second, the box of
+.Dq was here
+creeps, and a ring turns at 14 degrees a second (progressive's default) with a
+dot orbiting it and a hub in the middle that drifts in a small circle.
+When you link or unlink windows the rings are kicked once and settle back like
+a damped spring.
+.Sh CONFIGURATION
+All of it is in
+.Pa config.h ,
+compiled in:
+.Bl -tag -width Ds
+.It Va glide_drag
+Milliseconds for the plane's speed to fall to a third after a release.
+.It Va glide_max
+Speed limit, in pixels a second.
+.It Va glide_reach
+Percentage of a screen of windows that stays in view when scrolling.
+.It Va glide_snap
+How near the middle of the screen, as a percentage of the screen, a window has
+to be for a coast to settle on it.
+0 turns snapping off.
+.It Va glide_wheel
+Speed added to the plane by one notch of the wheel, in pixels a second.
+.It Va trail_ink
+Color of the trail, the grid and the rulers.
+.It Va trail_tab
+Color of your tab rings.
+.It Va trail_veil
+Tint over the desktop while the survey is open, as 0xAARRGGBB.
+Alpha 00 leaves the desktop untouched; ff covers it.
+.El
+.Pp
+Keys and buttons are rows in the
+.Va keys
+and
+.Va mice
+tables, and the wheel is the
+.Va wheels
+table: the actions are
+.Ic trail ,
+.Ic hop ,
+.Ic link ,
+.Ic tabstep
+and
+.Ic push ;
+the wheel kinds are
+.Dq scroll ,
+.Dq hscroll ,
+.Dq zoom
+and
+.Dq tabs .
+.Sh SEE ALSO
+.Xr evern 1 ,
+.Xr evern-linking 7
+.Sh BUGS
+The survey needs neuswc to blend a window that has an alpha channel.
+If it hides the desktop instead of tinting it, set
+.Va trail_veil
+to a solid color.

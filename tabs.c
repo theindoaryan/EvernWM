@@ -1,11 +1,9 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
-/* Evern - tabs.c: linking, tabs and the branch graph.
+/* Evern - tabs.c: linking and tabs.
  *
  * A tab is a ring of windows you linked by hand (Shift+Mouse2), up to MAXTAB
- * tabs of up to MAXMEM windows, numbered in the order they were made. The
- * branch overview also draws a minimum spanning tree over the window
- * centers. Links live in memory only. */
-#include <limits.h>
+ * tabs of up to MAXMEM windows, numbered in the order they were made. Links
+ * live in memory only. */
 #include <stdio.h>
 #include <string.h>
 
@@ -123,56 +121,13 @@ tabs_toggle(struct client *a, struct client *b)
 	return true;
 }
 
-static void
-emit(char *out, size_t len, const char *kind, int a, int b)
-{
-	size_t at = strlen(out);
-
-	if (at < len)
-		snprintf(out + at, len - at, "%s %d %d\n", kind, a + 1, b + 1);
-}
-
-/* Prim's algorithm on squared center distances. */
-static void
-spanning(struct client **cl, int n, char *out, size_t len)
-{
-	bool in[MAXOV] = { false };
-	long best[MAXOV];
-	int from[MAXOV], i, j, k;
-
-	for (i = 0; i < n; i++) {
-		best[i] = LONG_MAX;
-		from[i] = -1;
-	}
-	best[0] = 0;
-	for (k = 0; k < n; k++) {
-		for (j = -1, i = 0; i < n; i++)
-			if (!in[i] && (j < 0 || best[i] < best[j]))
-				j = i;
-		in[j] = true;
-		if (from[j] >= 0)
-			emit(out, len, "edge", from[j], j);
-		for (i = 0; i < n; i++) {
-			long dx = (cl[i]->wx + cl[i]->ww / 2) - (cl[j]->wx + cl[j]->ww / 2);
-			long dy = (cl[i]->wy + cl[i]->wh / 2) - (cl[j]->wy + cl[j]->wh / 2);
-
-			if (!in[i] && dx * dx + dy * dy < best[i]) {
-				best[i] = dx * dx + dy * dy;
-				from[i] = j;
-			}
-		}
-	}
-}
-
-/* Append "edge a b" lines (the branches, if autolinks) and "ring N a b c ..."
- * lines (your tabs) for these windows; numbers are 1-based positions in cl. */
+/* Append "ring N a b c ..." lines (your tabs) for these windows; the numbers
+ * after N are 1-based positions in cl. */
 size_t
-tabs_dump(struct client **cl, int n, bool autolinks, char *out, size_t len)
+tabs_dump(struct client **cl, int n, char *out, size_t len)
 {
 	int t, i, k;
 
-	if (autolinks && n > 1)
-		spanning(cl, n, out, len);
 	group();
 	for (t = 0; t < ntabs; t++) {
 		int idx[MAXMEM];
@@ -211,7 +166,7 @@ go(int t)
 	}
 	selmon = live[cur]->mon;
 	focus(live[cur]);
-	branch_fit(live, k, false);
+	glide_fit(live, k, false);
 	strip_open(live, k, cur, t + 1, ntabs);
 }
 

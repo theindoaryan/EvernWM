@@ -1,17 +1,23 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
 /* Evern - evernpick.c: the overlay client. Over the desktop it draws the
- * branches between windows and the rings of your tabs, with a little
- * controlled motion, and reports clicks. It also draws the tab strip.
+ * survey (a dotted plane grid with rulers, and a dashed box where your screen
+ * was), the trail (the path your attention walked from window to window, as
+ * marching dashes that fade with age by dithering, like rio's grey), the rings
+ * of your tabs, and reports clicks. It also draws the tab strip.
  *
  * stdin, from evern, one line each, a batch ending with "end":
- *   head TEXT | win ID X Y W H TITLE (screen px) | edge A B (a branch)
- *   ring N A B C ... (tab N and its windows) | reset (drop edges and rings)
- * Usage: evernpick MODE W H SEL BG FG HL HLFG INNER OUTER LINK TAB INNERW OUTERW VEIL
- * MODE is go (click or press a digit: prints "go ID"), link (two clicks print
- * "link A B") or strip (a small panel, click to print "go ID"). VEIL is the
- * tint over the desktop, aarrggbb. Esc or a right click closes. */
+ *   head TEXT | win ID X Y W H TITLE (screen px; ID 1 is the newest window)
+ *   view OX OY ZOOM (where the plane's origin is on this overlay, and the scale in %)
+ *   home X Y W H (where the screen was) | trail N (draw the trail through the first N windows)
+ *   ring N A B C ... (tab N and its windows) | reset (drop the rings)
+ * Usage: evernpick MODE W H SEL BG FG HL HLFG INNER OUTER INK TAB INNERW OUTERW VEIL
+ * MODE is go (click, press a digit, or arrows and Enter: prints "go ID"), link
+ * (two clicks print "link A B") or strip (a small panel, click to print
+ * "go ID"). INK is the survey and trail color. VEIL is the tint over the
+ * desktop, aarrggbb. Esc or a right click closes. */
 #include <math.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,15 +49,15 @@ static int busy[2];
 static double bt[2];            /* when each buffer was sent */
 
 static int W, H, sel, innerw, outerw, done = -1, configured, inited, dirty = 1;
-static int linking, strip, linkfrom = -1, hover = -1, ptx, pty, stdin_open = 1;
-static uint32_t cbg, cfg_, chl, chlfg, cin, cout, clink, ctab, veil;
+static int linking, strip, linkfrom = -1, hover = -1, cur = -1, ptx, pty, stdin_open = 1;
+static int vox, voy, vzoom = 100, hashome, hx, hy, hw, hh, trailn;
+static uint32_t cbg, cfg_, chl, chlfg, cin, cout, cink, ctab, veil;
 static char head[160], ib[8192];
 static size_t il;
 static double now, kick = -100;
 static struct { int id, x, y, w, h; char title[64]; } nd[MAXN];
-static struct { int a, b; } ed[MAXN];
 static struct { int num, n, m[8]; } rg[MAXR];
-static int nn, ne, nr;
+static int nn, nr;
 
 static uint32_t
 hex(const char *s)
@@ -109,7 +115,8 @@ nodeat(int x, int y)
 	return -1;
 }
 
-/* A branch pixel: not drawn over a window, so the branches run behind them. */
+/* Ink on the desktop: never drawn over a window, so the survey and the trail
+ * run behind the windows, not across them. */
 static void
 dot(int x, int y, int t, uint32_t c)
 {
@@ -134,7 +141,40 @@ line(int x0, int y0, int x1, int y1, int t, uint32_t c)
 	}
 }
 
-/* How hard the branches are swaying: 1 at rest, a damped kick after a link. */
+/* Plan 9 grey is dither: a 4x4 ordered pattern turns "how much" (0 to 16) into
+ * which pixels get ink. */
+static const unsigned char bayer[16] = {
+	 0,  8,  2, 10,
+	12,  4, 14,  6,
+	 3, 11,  1,  9,
+	15,  7, 13,  5,
+};
+
+static void
+shade(int x, int y, int t, int lvl, uint32_t c)
+{
+	int i, j;
+
+	if (nodeat(x, y) >= 0)
+		return;
+	for (j = y - t / 2; j < y - t / 2 + t; j++)
+		for (i = x - t / 2; i < x - t / 2 + t; i++)
+			if (bayer[(j & 3) * 4 + (i & 3)] < lvl && i >= 0 && j >= 0 && i < W && j < H)
+				px[j * W + i] = c;
+}
+
+/* Text with a halo, for labels that sit straight on the desktop. */
+static void
+label(int x, int y, const char *s, uint32_t c)
+{
+	text(x - 1, y, s, cbg);
+	text(x + 1, y, s, cbg);
+	text(x, y - 1, s, cbg);
+	text(x, y + 1, s, cbg);
+	text(x, y, s, c);
+}
+
+/* How hard the rings are swaying: 1 at rest, a damped kick after a link. */
 static double
 boost(void)
 {
@@ -143,29 +183,140 @@ boost(void)
 	return d > 3 ? 1 : 1 + 2.2 * exp(-4 * d) * cos(16 * d);
 }
 
-/* A branch a little zig-zagged and swayed, pinned at both ends. */
+/* The survey: a dotted grid of the plane, with a plus at every major line,
+ * rulers along the top and left edges, and a mark where the plane's origin is.
+ * It is drawn at the plane's real scale, so it tells you how far things are. */
 static void
-curve(double ax, double ay, double bx, double by, double ph, uint32_t c, int t)
+survey(void)
 {
-	double dx = bx - ax, dy = by - ay, len = hypot(dx, dy), amp, s, off, u;
-	double lx = ax, ly = ay, x, y;
-	int i;
+	static const int steps[] = { 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 50000 };
+	double z = vzoom / 100.0;
+	int step = steps[sizeof(steps) / sizeof(steps[0]) - 1], minor, k, i, j, x, y, n0, m0, tk;
+	char t[16];
 
-	if (len < 1)
+	for (k = 0; k < (int)(sizeof(steps) / sizeof(steps[0])); k++)
+		if (steps[k] * z >= 110) {
+			step = steps[k];
+			break;
+		}
+	minor = step / 5;
+	n0 = (int)floor((0 - vox) / z / minor);
+	m0 = (int)floor((0 - voy) / z / minor);
+	for (i = n0; (x = vox + (int)lround(i * minor * z)) < W; i++) {
+		tk = i % 5 == 0 ? 10 : 5;
+		fill(x, 0, 1, tk, cink);
+		if (i % 5 == 0 && x >= 0 && x < W) {
+			snprintf(t, sizeof(t), "%d", i * minor);
+			label(x + 4, tk, t, cink);
+		}
+		for (j = m0; (y = voy + (int)lround(j * minor * z)) < H; j++) {
+			if (i % 5 == 0 && j % 5 == 0) {         /* a major crossing: a plus */
+				dot(x, y, 1, cink);
+				for (k = 1; k <= 3; k++) {
+					dot(x - k, y, 1, cink);
+					dot(x + k, y, 1, cink);
+					dot(x, y - k, 1, cink);
+					dot(x, y + k, 1, cink);
+				}
+			} else {
+				dot(x, y, 1, cink);
+			}
+		}
+	}
+	for (j = m0; (y = voy + (int)lround(j * minor * z)) < H; j++) {
+		tk = j % 5 == 0 ? 10 : 5;
+		fill(0, y, tk, 1, cink);
+		if (j % 5 == 0 && y >= 0 && y < H) {
+			snprintf(t, sizeof(t), "%d", j * minor);
+			label(tk + 4, y + 3, t, cink);
+		}
+	}
+	if (vox >= 8 && voy >= 8 && vox < W - 8 && voy < H - 8) {   /* the origin */
+		for (k = -8; k <= 8; k++) {
+			dot(vox + k, voy, 2, cink);
+			dot(vox, voy + k, 2, cink);
+		}
+		if (nodeat(vox + 10, voy + 14) < 0)
+			label(vox + 10, voy + 6, "0,0", cink);
+	}
+}
+
+/* A dashed rectangle, the way rio shows a sweep: 6 on, 4 off, creeping. */
+static void
+dashed(int x, int y, int w, int h, uint32_t c)
+{
+	int o = (int)(now * 10) % 10, i;
+
+	for (i = 0; i < w; i++)
+		if ((i + o) % 10 < 6) {
+			fill(x + i, y, 1, 2, c);
+			fill(x + i, y + h - 2, 1, 2, c);
+		}
+	for (i = 0; i < h; i++)
+		if ((i + o) % 10 < 6) {
+			fill(x, y + i, 2, 1, c);
+			fill(x + w - 2, y + i, 2, 1, c);
+		}
+}
+
+static bool
+inside(int i, double x, double y)
+{
+	return x >= nd[i].x && x < nd[i].x + nd[i].w && y >= nd[i].y && y < nd[i].y + nd[i].h;
+}
+
+/* One leg of the trail, from window a (older) to window b (newer): a shallow
+ * arc whose dashes crawl toward b, fainter the older the leg, with an arrowhead
+ * where it reaches b. Dashes are hidden behind windows like everything else. */
+static void
+leg(int a, int b, int lvl)
+{
+	double ax = nd[a].x + nd[a].w / 2.0, ay = nd[a].y + nd[a].h / 2.0;
+	double bx = nd[b].x + nd[b].w / 2.0, by = nd[b].y + nd[b].h / 2.0;
+	double dx = bx - ax, dy = by - ay, len = hypot(dx, dy), bow, cx, cy;
+	double x, y, lx = ax, ly = ay, s = 0, u, ex = 0, ey = 0, tx = 0, ty = 0, ph;
+	int n, i, found = 0, was = 0;
+
+	if (len < 2)
 		return;
-	amp = len * 0.05;
-	amp = (amp < 3 ? 3 : amp > 11 ? 11 : amp) * boost();
-	for (i = 1; i <= 28; i++) {
-		s = i / 28.0;
-		u = fmod(s * 4 + ph, 2.0);
-		off = amp * sin(PI * s) * (0.55 * sin(7.85 * s + ph + now * 0.9) +
-		    0.45 * (fabs(u - 1.0) * 2 - 1));
-		x = ax + dx * s - dy / len * off;
-		y = ay + dy * s + dx / len * off;
-		line((int)lx, (int)ly, (int)x, (int)y, t, c);
+	bow = len * 0.16 * ((a + b) & 1 ? 1 : -1);
+	cx = (ax + bx) / 2 - dy / len * bow;
+	cy = (ay + by) / 2 + dx / len * bow;
+	n = (int)(len / 2) + 8;
+	ph = now * 30;                                  /* the dashes' speed, px/s */
+	for (i = 1; i <= n; i++) {
+		u = (double)i / n;
+		x = (1 - u) * (1 - u) * ax + 2 * u * (1 - u) * cx + u * u * bx;
+		y = (1 - u) * (1 - u) * ay + 2 * u * (1 - u) * cy + u * u * by;
+		s += hypot(x - lx, y - ly);
+		if (fmod(s - ph + 4096.0, 16.0) < 9.0)
+			shade((int)x, (int)y, lvl >= 12 ? 3 : 2, lvl, cink);
+		if (!found && !was && inside(b, x, y)) {
+			ex = lx; ey = ly; tx = x - lx; ty = y - ly;
+			found = 1;
+		}
+		was = inside(b, x, y);
 		lx = x;
 		ly = y;
 	}
+	if (found && hypot(tx, ty) > 0) {               /* the arrowhead: two short strokes */
+		double nx = tx / hypot(tx, ty), ny = ty / hypot(tx, ty);
+		const double c0 = 0.866, s0 = 0.5;
+
+		line((int)ex, (int)ey, (int)(ex - 9 * (nx * c0 - ny * s0)), (int)(ey - 9 * (ny * c0 + nx * s0)), 2, cink);
+		line((int)ex, (int)ey, (int)(ex - 9 * (nx * c0 + ny * s0)), (int)(ey - 9 * (ny * c0 - nx * s0)), 2, cink);
+	}
+}
+
+/* The trail through the newest windows: 1 is now, 2 is where you were before,
+ * and so on. Each leg points toward the more recent window. */
+static void
+trail(void)
+{
+	int k = trailn < nn ? trailn : nn, i;
+
+	for (i = 0; i + 1 < k; i++)
+		leg(i + 1, i, k < 3 ? 16 : 16 - 11 * i / (k - 2));
 }
 
 /* A tab: a thin ring through its windows with a hub in the middle and a dot
@@ -230,16 +381,15 @@ paint(void)
 		return;
 	}
 	fill(0, 0, W, H, veil);
-	for (i = 0; i < ne; i++)
-		curve(nd[ed[i].a].x + nd[ed[i].a].w / 2, nd[ed[i].a].y + nd[ed[i].a].h / 2,
-		    nd[ed[i].b].x + nd[ed[i].b].w / 2, nd[ed[i].b].y + nd[ed[i].b].h / 2,
-		    (ed[i].a * 7 + ed[i].b * 3) % 11 * 0.6, clink, 2);
+	survey();
+	if (trailn >= 2)
+		trail();
 	for (i = 0; i < nr; i++)
 		if (rg[i].n >= 2)
 			ring(i);
-	for (i = 0; i < nn; i++)        /* outline the window under the pointer, the focused one, the pending one */
-		if (i == hover || i == sel || i == linkfrom) {
-			uint32_t c = i == hover || i == linkfrom ? chl : cout;
+	for (i = 0; i < nn; i++)        /* outline the window under the pointer or the keyboard's choice, the focused one, the pending one */
+		if (i == hover || i == cur || i == sel || i == linkfrom) {
+			uint32_t c = i == hover || i == cur || i == linkfrom ? chl : cout;
 			int t = i == linkfrom ? 4 : 3;
 
 			fill(nd[i].x - 1, nd[i].y - 1, nd[i].w + 2, t, c);
@@ -247,12 +397,30 @@ paint(void)
 			fill(nd[i].x - 1, nd[i].y - 1, t, nd[i].h + 2, c);
 			fill(nd[i].x + nd[i].w - t + 1, nd[i].y - 1, t, nd[i].h + 2, c);
 		}
-	for (i = 0; i < nr; i++)        /* the tab number on each of its windows */
-		for (j = 0; j < rg[i].n; j++) {
-			snprintf(t, sizeof(t), "%d", rg[i].num);
-			panel(nd[rg[i].m[j]].x + 6, nd[rg[i].m[j]].y + 6, 24, 24, cbg, cout);
-			text(nd[rg[i].m[j]].x + 6 + 8, nd[rg[i].m[j]].y + 6 + 4, t, cfg_);
+	if (hashome) {                  /* where the screen was, and a tag for it */
+		dashed(hx, hy, hw, hh, cink);
+		w = 8 * 8 + 16;
+		panel(hx + 6, hy + hh - 30, w, 24, cbg, cout);
+		text(hx + 6 + 8, hy + hh - 30 + 4, "was here", cfg_);
+	}
+	for (i = 0; i < nn; i++) {      /* a number on every window: 1 is newest, and it is the key that goes there */
+		uint32_t body = i == sel ? chl : cbg;
+
+		snprintf(t, sizeof(t), "%d", nd[i].id);
+		w = (int)strlen(t) * FW + 16;
+		panel(nd[i].x + 6, nd[i].y + 6, w, 24, body, cout);
+		text(nd[i].x + 6 + 8, nd[i].y + 6 + 4, t, body == chl ? chlfg : cfg_);
+		for (j = 0; j < nr; j++) {  /* and the tab it is in, after it */
+			int m;
+
+			for (m = 0; m < rg[j].n; m++)
+				if (rg[j].m[m] == i) {
+					snprintf(t, sizeof(t), "T%d", rg[j].num);
+					panel(nd[i].x + 6 + w + 4, nd[i].y + 6, 32, 24, cbg, cout);
+					text(nd[i].x + 6 + w + 4 + 8, nd[i].y + 6 + 4, t, cfg_);
+				}
 		}
+	}
 	w = (int)strlen(head) * FW + 24;
 	panel((W - w) / 2, 8, w, 30, cbg, cout);
 	text((W - w) / 2 + 12, 8 + 7, head, cfg_);
@@ -336,6 +504,44 @@ click(int i)
 	dirty = 1;
 }
 
+/* Arrow keys: move the keyboard's choice to the nearest window that way, the
+ * same rule as a hop. The first press starts from the focused window. */
+static void
+step(int dx, int dy)
+{
+	long rx, ry, fwd, perp, score, bs = 0, cx, cy;
+	int i, best = -1;
+
+	if (cur < 0 && sel >= 0 && sel < nn) {
+		cur = sel;
+		dirty = 1;
+		return;
+	}
+	if (cur < 0)
+		return;
+	cx = nd[cur].x + nd[cur].w / 2;
+	cy = nd[cur].y + nd[cur].h / 2;
+	for (i = 0; i < nn; i++) {
+		if (i == cur)
+			continue;
+		rx = nd[i].x + nd[i].w / 2 - cx;
+		ry = nd[i].y + nd[i].h / 2 - cy;
+		fwd = rx * dx + ry * dy;
+		perp = labs(rx * dy) + labs(ry * dx);
+		if (fwd <= 0)
+			continue;
+		score = fwd + 2 * perp;
+		if (best < 0 || score < bs) {
+			best = i;
+			bs = score;
+		}
+	}
+	if (best >= 0) {
+		cur = best;
+		dirty = 1;
+	}
+}
+
 /* The listeners we have no use for. They are called with extra arguments,
  * which is harmless on every ABI Evern runs on. */
 static void nop(void) {}
@@ -351,6 +557,16 @@ kb_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t, uint32_t key, uin
 		done = 0;                                       /* Esc */
 	else if (key >= 2 && key <= 10 && (int)key - 2 < nn)
 		click((int)key - 2);                            /* 1..9 */
+	else if (key == 105 || key == 35)
+		step(-1, 0);                                    /* Left, h */
+	else if (key == 106 || key == 38)
+		step(1, 0);                                     /* Right, l */
+	else if (key == 103 || key == 37)
+		step(0, -1);                                    /* Up, k */
+	else if (key == 108 || key == 36)
+		step(0, 1);                                     /* Down, j */
+	else if ((key == 28 || key == 96) && cur >= 0)
+		click(cur);                                     /* Enter */
 }
 
 static const struct wl_keyboard_listener kbl = {
@@ -368,6 +584,8 @@ pt_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y)
 	h = nodeat(ptx, pty);
 	if (h != hover) {
 		hover = h;
+		if (h >= 0)
+			cur = h;
 		dirty = 1;
 	}
 }
@@ -450,7 +668,7 @@ static const struct wl_registry_listener regl = { reg_global, NOP };
 static void
 handle(char *ln)
 {
-	int a, b, n, k;
+	int n, k;
 	char *p;
 
 	if (!strncmp(ln, "head ", 5)) {
@@ -461,11 +679,14 @@ handle(char *ln)
 			snprintf(nd[nn].title, sizeof(nd[nn].title), "%s", ln + 4 + n);
 			nn++;
 		}
-	} else if (!strncmp(ln, "edge ", 5) && ne < MAXN) {
-		if (sscanf(ln + 5, "%d %d", &a, &b) == 2 && a >= 1 && b >= 1 && a <= nn && b <= nn) {
-			ed[ne].a = a - 1;
-			ed[ne++].b = b - 1;
-		}
+	} else if (!strncmp(ln, "view ", 5)) {
+		sscanf(ln + 5, "%d %d %d", &vox, &voy, &vzoom);
+		if (vzoom < 1)
+			vzoom = 100;
+	} else if (!strncmp(ln, "home ", 5)) {
+		hashome = sscanf(ln + 5, "%d %d %d %d", &hx, &hy, &hw, &hh) == 4 && hw > 4 && hh > 4;
+	} else if (!strncmp(ln, "trail ", 6)) {
+		trailn = atoi(ln + 6);
 	} else if (!strncmp(ln, "ring ", 5) && nr < MAXR) {
 		rg[nr].n = 0;
 		rg[nr].num = (int)strtol(ln + 5, &p, 10);
@@ -473,7 +694,7 @@ handle(char *ln)
 			rg[nr].m[rg[nr].n++] = k - 1;
 		nr++;
 	} else if (!strcmp(ln, "reset")) {
-		ne = nr = 0;
+		nr = 0;
 		kick = now;
 	} else if (!strcmp(ln, "end")) {
 		inited = 1;
@@ -528,7 +749,7 @@ main(int argc, char **argv)
 	W = atoi(argv[2]); H = atoi(argv[3]); sel = atoi(argv[4]);
 	cbg = hex(argv[5]); cfg_ = hex(argv[6]); chl = hex(argv[7]);
 	chlfg = hex(argv[8]); cin = hex(argv[9]); cout = hex(argv[10]);
-	clink = hex(argv[11]); ctab = hex(argv[12]);
+	cink = hex(argv[11]); ctab = hex(argv[12]);
 	innerw = atoi(argv[13]); outerw = atoi(argv[14]);
 	veil = premul(argv[15]);
 	fcntl(0, F_SETFL, O_NONBLOCK);

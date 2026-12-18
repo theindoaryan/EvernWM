@@ -1,10 +1,11 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
 /* Evern - menu.c: the run prompt and the overlays.
  *
- * Evern draws no text itself. The run prompt is bemenu-run. The branch
+ * Evern draws no text itself. The run prompt is bemenu-run. The trail
  * overview, linking, the resize picker and the tab strip are one client,
  * evernpick: a transparent window over the desktop (or a small one, for the
- * strip) that draws the branches and rings and reports clicks. Evern writes
+ * strip) that draws the survey marks, the trail and the rings and reports
+ * clicks. Evern writes
  * the windows' screen rectangles to its stdin and reads its answers from a
  * pipe in the event loop, so the compositor never blocks. An overview first
  * zooms the real windows out to fit; closing it puts the view back. */
@@ -22,7 +23,7 @@
 #include "evern.h"
 #include "util.h"
 
-enum { OV_PICK, OV_BRANCH, OV_LINK, OV_STRIP };
+enum { OV_PICK, OV_TRAIL, OV_LINK, OV_STRIP };
 
 static struct wl_event_source *src, *stimer;
 static int rfd = -1, inw = -1, mode;   /* answers from the client; updates to it */
@@ -84,7 +85,7 @@ static void
 restore(void)
 {
 	if (saved)
-		branch_view(svm, svz, svx, svy);
+		glide_view(svm, svz, svx, svy);
 	saved = false;
 }
 
@@ -124,7 +125,7 @@ menu_run(void)
 	spawn_sh(cmd);
 }
 
-/* fresh branches and rings for the client, after a link changed */
+/* fresh rings for the client, after a link changed */
 static void
 relink(void)
 {
@@ -132,7 +133,7 @@ relink(void)
 		return;
 	dat[0] = '\0';
 	put("reset\n");
-	tabs_dump(oc, noc, false, dat + strlen(dat), sizeof(dat) - strlen(dat));
+	tabs_dump(oc, noc, dat + strlen(dat), sizeof(dat) - strlen(dat));
 	send(inw);
 }
 
@@ -145,7 +146,7 @@ handle(char *line)
 	if (sscanf(line, "go %d", &a) == 1) {
 		if (a >= 1 && a <= noc && clientvalid(oc[a - 1])) {
 			restore();
-			mode == OV_PICK ? drag_pull(oc[a - 1]) : branch_focus(oc[a - 1]);
+			mode == OV_PICK ? drag_pull(oc[a - 1]) : glide_focus(oc[a - 1]);
 		}
 	} else if (sscanf(line, "link %d %d", &a, &b) == 2) {
 		if (a >= 1 && a <= noc && b >= 1 && b <= noc &&
@@ -215,7 +216,7 @@ overlay(int m, int sel0)
 {
 	char *argv[24], num[5][16], col[8][8];
 	const uint32_t rgb[8] = { cfg.menu_bg, cfg.menu_fg, cfg.menu_hl, cfg.menu_hlfg,
-	    cfg.frame_inner, cfg.frame_outer, cfg.branch_link, cfg.branch_tab };
+	    cfg.frame_inner, cfg.frame_outer, cfg.trail_ink, cfg.trail_tab };
 	char veil[9];
 	int in[2], out[2], i, k = 0;
 	pid_t pid;
@@ -235,7 +236,7 @@ overlay(int m, int sel0)
 	snprintf(num[4], 16, "%d", cfg.outer_w);
 	for (i = 0; i < 8; i++)
 		snprintf(col[i], 8, "%06x", (unsigned)rgb[i]);
-	snprintf(veil, sizeof(veil), "%08x", (unsigned)cfg.branch_veil);
+	snprintf(veil, sizeof(veil), "%08x", (unsigned)cfg.trail_veil);
 
 	/* evernpick MODE W H SEL BG FG HL HLFG INNER OUTER LINK TAB INNERW OUTERW VEIL */
 	argv[k++] = "evernpick";
@@ -289,13 +290,15 @@ overlay(int m, int sel0)
 }
 
 /* The windows on the current monitor zoomed out to fit, each at its place on
- * the real desktop; the client draws the branches over them. */
+ * the real desktop, numbered by how recently you used them; the client draws
+ * the survey marks over them: where the plane's origin and scale are, where
+ * the screen was ("home"), and, for the trail, the walk from window to window. */
 static void
 map_open(int m, const char *head)
 {
-	struct swc_rectangle r, u;
+	struct swc_rectangle r, u, g;
 	struct client *c;
-	int i, sel0 = 0;
+	int i, sel0 = 0, hx, hy, hw, hh;
 
 	if (pick_active() || !selmon)
 		return;
@@ -310,25 +313,37 @@ map_open(int m, const char *head)
 	svx = svm->vx;
 	svy = svm->vy;
 	saved = true;
-	branch_fit(oc, noc, true);
+	glide_fit(oc, noc, true);
 	ovr = u = selmon->scr->usable_geometry;
+	g = selmon->scr->geometry;
 	dat[0] = '\0';
 	put("head %s\n", head);
+	/* where the plane's origin is on the overlay, and its scale */
+	put("view %d %d %d\n", g.x - u.x + w2s(0, selmon->vx, selmon->zoom),
+	    g.y - u.y + w2s(0, selmon->vy, selmon->zoom), selmon->zoom);
+	/* the screen as it was before the overview zoomed out */
+	hx = g.x - u.x + w2s(svx, selmon->vx, selmon->zoom);
+	hy = g.y - u.y + w2s(svy, selmon->vy, selmon->zoom);
+	hw = (int)g.width * 100 / svz * selmon->zoom / 100;
+	hh = (int)g.height * 100 / svz * selmon->zoom / 100;
+	put("home %d %d %d %d\n", hx, hy, hw, hh);
 	for (i = 0; i < noc; i++) {
 		client_rect(oc[i], &r);
 		box(i + 1, r.x - u.x, r.y - u.y, (int)r.width, (int)r.height, oc[i]->win->title);
 		if (oc[i] == sel)
 			sel0 = i;
 	}
-	tabs_dump(oc, noc, m == OV_BRANCH, dat + strlen(dat), sizeof(dat) - strlen(dat));
+	if (m == OV_TRAIL)
+		put("trail %d\n", noc);
+	tabs_dump(oc, noc, dat + strlen(dat), sizeof(dat) - strlen(dat));
 	if (!overlay(m, sel0))
 		restore();
 }
 
 void
-branch_open(void)
+trail_open(void)
 {
-	map_open(OV_BRANCH, "branches: click a window to go there, Esc closes");
+	map_open(OV_TRAIL, "trails: click a window or press its number, Esc closes");
 }
 
 void

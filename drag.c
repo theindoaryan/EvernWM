@@ -247,7 +247,7 @@ start(int kind, struct client *c, struct monitor *m, int px, int py)
 	nsmp = sidx = 0;
 	sample(px, py);
 	if (kind == DRAG_PAN)       /* grabbing the plane cancels any coasting */
-		branch_stop(m);
+		glide_stop(m);
 	d.kind = kind;
 	d.c = c;
 	d.m = m;
@@ -274,7 +274,7 @@ start(int kind, struct client *c, struct monitor *m, int px, int py)
 		    tick, NULL);
 	if (timer)
 		wl_event_source_timer_update(timer, TICK);
-	branch_kick();
+	glide_kick();
 }
 
 /* Button press with the matching modifiers: start a drag. */
@@ -308,11 +308,11 @@ drag_end(void)
 	if (d.kind == DRAG_NONE || d.pull)
 		return;
 	uncatch();
-	if (velocity(&vx, &vy)) {   /* released while moving: hand the velocity to branch.c */
+	if (velocity(&vx, &vy)) {   /* released while moving: hand the velocity to glide.c */
 		if (d.kind == DRAG_PAN && d.m)
-			branch_fling(d.m, -vx, -vy);
+			glide_fling(d.m, -vx, -vy);
 		else if (d.kind == DRAG_MOVE && d.c && clientvalid(d.c))
-			branch_throw(d.c, vx, vy);
+			glide_throw(d.c, vx, vy);
 	}
 	d.kind = DRAG_NONE;
 	d.c = NULL;

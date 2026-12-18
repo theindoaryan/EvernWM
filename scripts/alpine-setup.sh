@@ -125,10 +125,11 @@ doas meson install -C "$BUILD/build-neuswc"
 
 say "building Evern"
 cd "$ROOT"
-# A config.h from an older Evern (gliding, or the first branching) no longer
-# compiles: keep it as config.h.old and start again from config.def.h.
-if [ -f config.h ] && ! grep -q 'branch_veil' config.h; then
-	say "config.h is from an older Evern; saving it as config.h.old"
+# A config.h from before trails (branching, or the first gliding) no longer
+# compiles: its branch_* settings are now glide_* and trail_*. Keep it as
+# config.h.old and start again from config.def.h.
+if [ -f config.h ] && ! grep -q 'glide_snap' config.h; then
+	say "config.h is from before trails; saving it as config.h.old (branch_* is now glide_* and trail_*)"
 	mv config.h config.h.old
 fi
 bmake clean

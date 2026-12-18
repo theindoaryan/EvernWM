@@ -25,7 +25,7 @@ CPPFLAGS = -D_POSIX_C_SOURCE=200809L -DVERSION=\"${VERSION}\" ${FEATURES}
 CFLAGS   = -std=c99 -pedantic -Wall -Wextra -Os `pkg-config --cflags ${PKGS}`
 LDFLAGS  = ${LLVMFLAGS} `pkg-config --libs ${PKGS}`
 
-SRC = evern.c commands.c config.c cursor.c drag.c branch.c tabs.c menu.c util.c
+SRC = evern.c commands.c config.c cursor.c drag.c glide.c tabs.c menu.c util.c
 OBJ = ${SRC:.c=.o}
 
 XDGXML != pkg-config --variable=pkgdatadir wayland-protocols
@@ -71,17 +71,18 @@ install: all
 	-fc-cache -f
 	mkdir -p ${DESTDIR}${MANPREFIX}/man1 ${DESTDIR}${MANPREFIX}/man7
 	sed "s/VERSION/${VERSION}/g" < evern.1 > ${DESTDIR}${MANPREFIX}/man1/evern.1
-	cp -f evern-branching.7 evern-linking.7 ${DESTDIR}${MANPREFIX}/man7
+	cp -f evern-trails.7 evern-linking.7 ${DESTDIR}${MANPREFIX}/man7
+	-rm -f ${DESTDIR}${MANPREFIX}/man7/evern-branching.7
 	chmod 644 ${DESTDIR}${MANPREFIX}/man1/evern.1 \
-	    ${DESTDIR}${MANPREFIX}/man7/evern-branching.7 ${DESTDIR}${MANPREFIX}/man7/evern-linking.7
+	    ${DESTDIR}${MANPREFIX}/man7/evern-trails.7 ${DESTDIR}${MANPREFIX}/man7/evern-linking.7
 	mkdir -p ${DESTDIR}${SESSIONS}
 	cp -f evern.desktop ${DESTDIR}${SESSIONS}
 	chmod 644 ${DESTDIR}${SESSIONS}/evern.desktop
 
 uninstall:
 	rm -f ${DESTDIR}${PREFIX}/bin/evern ${DESTDIR}${PREFIX}/bin/evernpick
-	rm -f ${DESTDIR}${MANPREFIX}/man1/evern.1 ${DESTDIR}${MANPREFIX}/man7/evern-branching.7 \
-	    ${DESTDIR}${MANPREFIX}/man7/evern-linking.7
+	rm -f ${DESTDIR}${MANPREFIX}/man1/evern.1 ${DESTDIR}${MANPREFIX}/man7/evern-trails.7 \
+	    ${DESTDIR}${MANPREFIX}/man7/evern-branching.7 ${DESTDIR}${MANPREFIX}/man7/evern-linking.7
 	rm -f ${DESTDIR}${SESSIONS}/evern.desktop
 
 .PHONY: all clean install uninstall

@@ -70,10 +70,11 @@ build() {
     meson install -C "$BUILD/build-neuswc"
 
     say "building Evern"
-    # A config.h from an older Evern (gliding, or the first branching) no longer
-    # compiles: keep it as config.h.old and start again from config.def.h.
-    if [ -f config.h ] && ! grep -q 'branch_veil' config.h; then
-        say "config.h is from an older Evern; saving it as config.h.old"
+    # A config.h from before trails (branching, or the first gliding) no longer
+    # compiles: its branch_* settings are now glide_* and trail_*. Keep it as
+    # config.h.old and start again from config.def.h.
+    if [ -f config.h ] && ! grep -q 'glide_snap' config.h; then
+        say "config.h is from before trails; saving it as config.h.old (branch_* is now glide_* and trail_*)"
         mv config.h config.h.old
     fi
     bmake clean
@@ -85,6 +86,8 @@ build() {
     bmake PREFIX="$PREFIX" DESTDIR="$stage" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib" install
     mkdir -p "$PREFIX"
     cp -Rf "$stage$PREFIX/." "$PREFIX/"
+    # branching is gone: its man page was replaced by evern-trails(7)
+    rm -f "$PREFIX/share/man/man7/evern-branching.7"
 
     # EVERN_RPATH_ALL: lld leaves out Nix's library paths, so give every
     # installed binary the /nix/store directory of each library it cannot find.

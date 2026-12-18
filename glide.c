@@ -1,10 +1,14 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
-/* Evern - branch.c: moving the viewport and pushed windows.
+/* Evern - glide.c: moving the viewport and pushed windows.
  *
  * A released plane keeps its velocity, which decays exponentially
- * (branch_drag); branch_to() eases to a point with a damped spring instead.
- * A window released while moving is pushed and slows the same way. One timer
- * drives all of it and stops once everything is at rest. */
+ * (glide_drag); glide_to() eases to a point with a damped spring instead.
+ * A window released while moving is pushed and slows the same way. Wheel
+ * notches add velocity (glide_nudge), so scrolling builds up and then glides.
+ * When a coast is nearly stopped and a window is close to the middle of the
+ * screen (glide_snap), the plane eases the last stretch onto that window, like
+ * scroll snapping. One timer drives all of it and stops once everything is at
+ * rest. */
 #include <math.h>
 #include <time.h>
 #include <wayland-server-core.h>
@@ -34,9 +38,46 @@ moving(void)
 static double
 capv(double v, double zoom)
 {
-	double cap = (double)cfg.branch_max * 100.0 / zoom;
+	double cap = (double)cfg.glide_max * 100.0 / zoom;
 
 	return v > cap ? cap : v < -cap ? -cap : v;
+}
+
+/* A coast is about to stop: if a window's center is near the middle of the
+ * screen, ease the last stretch onto it. */
+static bool
+snap(struct monitor *m)
+{
+	const struct client *c, *best = NULL;
+	double bd = 0, d, dx, dy;
+	int vw, vh, cx, cy;
+
+	if (cfg.glide_snap <= 0)
+		return false;
+	viewsize(m, &vw, &vh);
+	cx = m->vx + vw / 2;
+	cy = m->vy + vh / 2;
+	for (c = clients; c; c = c->next) {
+		if (c->mon != m || c->native || c->picker || c->fullscreen || c->pushed)
+			continue;
+		dx = (c->wx + c->ww / 2 - cx) / (vw * cfg.glide_snap / 100.0);
+		dy = (c->wy + c->wh / 2 - cy) / (vh * cfg.glide_snap / 100.0);
+		if (fabs(dx) > 1 || fabs(dy) > 1)
+			continue;
+		d = dx * dx + dy * dy;
+		if (!best || d < bd) {
+			best = c;
+			bd = d;
+		}
+	}
+	if (!best)
+		return false;
+	m->tx = best->wx + best->ww / 2 - vw / 2;
+	m->ty = best->wy + best->wh / 2 - vh / 2;
+	if (fabs(m->tx - m->px) < 2 && fabs(m->ty - m->py) < 2)
+		return false;
+	m->chase = true;
+	return true;
 }
 
 /* the plane: coast on its velocity, or ease toward a target */
@@ -54,7 +95,7 @@ plane(struct monitor *m, double dt)
 		m->dvx += (w * w * (m->tx - m->px) - 2 * w * m->dvx) * dt;
 		m->dvy += (w * w * (m->ty - m->py) - 2 * w * m->dvy) * dt;
 	} else {
-		f = exp(-dt / ((double)cfg.branch_drag / 1000.0));
+		f = exp(-dt / ((double)cfg.glide_drag / 1000.0));
 		m->dvx *= f;
 		m->dvy *= f;
 	}
@@ -71,6 +112,8 @@ plane(struct monitor *m, double dt)
 	m->vy = (int)lround(m->py);
 	if (fabs(m->dvx) < minv && fabs(m->dvy) < minv &&
 	    (!m->chase || (fabs(m->tx - m->px) < 1 && fabs(m->ty - m->py) < 1))) {
+		if (!m->chase && snap(m))
+			return true;
 		if (m->chase) {
 			m->vx = m->tx;
 			m->vy = m->ty;
@@ -86,7 +129,7 @@ plane(struct monitor *m, double dt)
 static bool
 ride(struct client *c, double dt)
 {
-	double f = exp(-dt / ((double)cfg.branch_drag / 1000.0));
+	double f = exp(-dt / ((double)cfg.glide_drag / 1000.0));
 
 	c->gvx *= f;
 	c->gvy *= f;
@@ -131,7 +174,7 @@ tick(void *data)
 }
 
 void
-branch_kick(void)
+glide_kick(void)
 {
 	animating = true;
 	if (!src)
@@ -144,7 +187,7 @@ branch_kick(void)
 }
 
 void
-branch_stop(struct monitor *m)
+glide_stop(struct monitor *m)
 {
 	m->flow = m->chase = false;
 	m->dvx = m->dvy = 0;
@@ -154,7 +197,7 @@ branch_stop(struct monitor *m)
 
 /* The plane was released while moving; velocity in screen px/s. */
 void
-branch_fling(struct monitor *m, double vx, double vy)
+glide_fling(struct monitor *m, double vx, double vy)
 {
 	if (!m)
 		return;
@@ -164,12 +207,31 @@ branch_fling(struct monitor *m, double vx, double vy)
 	m->flow = true;
 	m->dvx = capv(vx * 100.0 / m->zoom, m->zoom);
 	m->dvy = capv(vy * 100.0 / m->zoom, m->zoom);
-	branch_kick();
+	glide_kick();
+}
+
+/* Add to the plane's velocity (screen px/s): one wheel notch, several in a row
+ * pile up, and then it all glides to a stop. */
+void
+glide_nudge(struct monitor *m, double vx, double vy)
+{
+	if (!m)
+		return;
+	if (!m->flow || m->chase) {
+		m->px = m->vx;
+		m->py = m->vy;
+		m->dvx = m->dvy = 0;
+	}
+	m->chase = false;
+	m->flow = true;
+	m->dvx = capv(m->dvx + vx * 100.0 / m->zoom, m->zoom);
+	m->dvy = capv(m->dvy + vy * 100.0 / m->zoom, m->zoom);
+	glide_kick();
 }
 
 /* A window was released while moving; velocity in screen px/s. */
 void
-branch_throw(struct client *c, double vx, double vy)
+glide_throw(struct client *c, double vx, double vy)
 {
 	if (!c || !c->mon)
 		return;
@@ -178,12 +240,12 @@ branch_throw(struct client *c, double vx, double vy)
 	c->gvx = capv(vx * 100.0 / c->mon->zoom, c->mon->zoom);
 	c->gvy = capv(vy * 100.0 / c->mon->zoom, c->mon->zoom);
 	c->pushed = true;
-	branch_kick();
+	glide_kick();
 }
 
 /* Ease the viewport to a point on the plane. */
 void
-branch_to(struct monitor *m, int x, int y)
+glide_to(struct monitor *m, int x, int y)
 {
 	if (!m)
 		return;
@@ -192,13 +254,13 @@ branch_to(struct monitor *m, int x, int y)
 	m->tx = x;
 	m->ty = y;
 	m->chase = m->flow = true;
-	branch_kick();
+	glide_kick();
 }
 
 /* Zoom about the screen center, resizing and moving windows to match.
  * neuswc can't scale a buffer a client has already drawn. */
 void
-branch_zoom(struct monitor *m, int z)
+glide_zoom(struct monitor *m, int z)
 {
 	int cx, cy, vw, vh;
 
@@ -210,39 +272,39 @@ branch_zoom(struct monitor *m, int z)
 	cy = m->vy + vh / 2;
 	m->zoom = z;
 	viewsize(m, &vw, &vh);
-	branch_stop(m);
+	glide_stop(m);
 	m->vx = m->tx = cx - vw / 2;
 	m->vy = m->ty = cy - vh / 2;
 	arrange(m);
 }
 
 void
-branch_center(struct client *c)
+glide_center(struct client *c)
 {
 	int vw, vh;
 
 	if (!c || !c->mon)
 		return;
 	viewsize(c->mon, &vw, &vh);
-	branch_to(c->mon, c->wx + c->ww / 2 - vw / 2, c->wy + c->wh / 2 - vh / 2);
+	glide_to(c->mon, c->wx + c->ww / 2 - vw / 2, c->wy + c->wh / 2 - vh / 2);
 }
 
 void
-branch_focus(struct client *c)
+glide_focus(struct client *c)
 {
 	if (!c)
 		return;
 	focus(c);
-	branch_center(c);
+	glide_center(c);
 }
 
 /* Set the viewport at once, without easing. */
 void
-branch_view(struct monitor *m, int zoom, int vx, int vy)
+glide_view(struct monitor *m, int zoom, int vx, int vy)
 {
 	if (!m)
 		return;
-	branch_stop(m);
+	glide_stop(m);
 	m->zoom = clampi(zoom, ZOOM_MIN, ZOOM_MAX);
 	m->vx = m->tx = vx;
 	m->vy = m->ty = vy;
@@ -252,7 +314,7 @@ branch_view(struct monitor *m, int zoom, int vx, int vy)
 /* Zoom out (never in past 100%) so that all of these windows fit, and move
  * there: at once if jump, else eased. */
 void
-branch_fit(struct client **cl, int n, bool jump)
+glide_fit(struct client **cl, int n, bool jump)
 {
 	struct monitor *m = n ? cl[0]->mon : NULL;
 	int x0 = 0, y0 = 0, x1 = 0, y1 = 0, vw, vh, z, i;
@@ -273,10 +335,10 @@ branch_fit(struct client **cl, int n, bool jump)
 	vw = (int)m->scr->geometry.width * 100 / z;
 	vh = (int)m->scr->geometry.height * 100 / z;
 	if (jump) {
-		branch_view(m, z, (x0 + x1) / 2 - vw / 2, (y0 + y1) / 2 - vh / 2);
+		glide_view(m, z, (x0 + x1) / 2 - vw / 2, (y0 + y1) / 2 - vh / 2);
 		return;
 	}
-	branch_zoom(m, z);
+	glide_zoom(m, z);
 	viewsize(m, &vw, &vh);
-	branch_to(m, (x0 + x1) / 2 - vw / 2, (y0 + y1) / 2 - vh / 2);
+	glide_to(m, (x0 + x1) / 2 - vw / 2, (y0 + y1) / 2 - vh / 2);
 }

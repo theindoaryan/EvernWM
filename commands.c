@@ -77,7 +77,7 @@ a_zoom(const char *arg)
 	} else {
 		return;
 	}
-	branch_zoom(selmon, z);
+	glide_zoom(selmon, z);
 }
 
 /* Center the viewport on the focused window. */
@@ -85,7 +85,7 @@ static void
 a_center(const char *arg)
 {
 	(void)arg;
-	branch_center(sel);
+	glide_center(sel);
 }
 
 /* ---- focus ---- */
@@ -125,7 +125,7 @@ a_focus(const char *arg)
 		return;
 	focus(c);
 	if (!inview(c))
-		branch_center(c);
+		glide_center(c);
 }
 
 /* ---- window state ---- */
@@ -202,29 +202,72 @@ a_resize(const char *arg)
 	drag_begin(DRAG_SIZE);
 }
 
-/* push left|right|up|down: throw the focused window; it slides to a stop. */
+/* hop left|right|up|down: focus the nearest window that way and glide the view
+ * onto it. Nearness counts the sideways miss double, so a hop stays in its row
+ * or column when there is one. */
 static void
-a_push(const char *arg)
+a_hop(const char *arg)
 {
-	double v = cfg.branch_max / 2.0;
+	struct client *c, *best = NULL;
+	long fwd, perp, score, bs = 0, rx, ry, cx, cy;
+	int dx = 0, dy = 0;
 
 	if (!sel || !sel->mon || sel->fullscreen || !arg)
 		return;
 	if (is(arg, "left"))
-		branch_throw(sel, -v, 0);
+		dx = -1;
 	else if (is(arg, "right"))
-		branch_throw(sel, v, 0);
+		dx = 1;
 	else if (is(arg, "up"))
-		branch_throw(sel, 0, -v);
+		dy = -1;
 	else if (is(arg, "down"))
-		branch_throw(sel, 0, v);
+		dy = 1;
+	else
+		return;
+	cx = sel->wx + sel->ww / 2;
+	cy = sel->wy + sel->wh / 2;
+	for (c = clients; c; c = c->next) {
+		if (c == sel || c->mon != sel->mon || c->native || c->picker || c->fullscreen)
+			continue;
+		rx = c->wx + c->ww / 2 - cx;
+		ry = c->wy + c->wh / 2 - cy;
+		fwd = rx * dx + ry * dy;
+		perp = labs(rx * dy) + labs(ry * dx);
+		if (fwd <= 0)
+			continue;
+		score = fwd + 2 * perp;
+		if (!best || score < bs) {
+			best = c;
+			bs = score;
+		}
+	}
+	if (best)
+		glide_focus(best);
+}
+
+/* push left|right|up|down: throw the focused window; it slides to a stop. */
+static void
+a_push(const char *arg)
+{
+	double v = cfg.glide_max / 2.0;
+
+	if (!sel || !sel->mon || sel->fullscreen || !arg)
+		return;
+	if (is(arg, "left"))
+		glide_throw(sel, -v, 0);
+	else if (is(arg, "right"))
+		glide_throw(sel, v, 0);
+	else if (is(arg, "up"))
+		glide_throw(sel, 0, -v);
+	else if (is(arg, "down"))
+		glide_throw(sel, 0, v);
 }
 
 static void
-a_branch(const char *arg)
+a_trail(const char *arg)
 {
 	(void)arg;
-	branch_open();
+	trail_open();
 }
 
 static void
@@ -241,13 +284,27 @@ a_tabstep(const char *arg)
 	tabs_step(arg && is(arg, "prev") ? -1 : 1);
 }
 
-/* Wheel zoom. Wheel up is negative; one notch is 120 units. */
+/* Wheel: zoom, tabs, or scroll the plane. Wheel up is negative; one notch is
+ * 120 units. Scrolling adds velocity, so a few notches build up and then glide
+ * to a stop; "scroll" follows the wheel's own axis, "hscroll" always goes
+ * sideways (for a mouse that has no horizontal wheel). */
 void
 wheel_apply(const char *kind, uint32_t axis, int32_t v120)
 {
-	(void)axis;
+	struct monitor *m;
+	double v;
+
 	if (!selmon || !kind)
 		return;
+	if (is(kind, "scroll") || is(kind, "hscroll")) {
+		m = pointer_monitor();
+		v = (double)cfg.glide_wheel * v120 / 120.0;
+		if (is(kind, "hscroll") || axis == 1)
+			glide_nudge(m, v, 0);
+		else
+			glide_nudge(m, 0, v);
+		return;
+	}
 	if (is(kind, "zoom"))
 		a_zoom(v120 < 0 ? "in" : "out");
 	else if (is(kind, "tabs"))
@@ -266,7 +323,8 @@ static const struct action actions[] = {
 	{ "fullscreen", a_fullscreen },
 	{ "zoom",       a_zoom       },
 	{ "center",     a_center     },
-	{ "branch",     a_branch     },
+	{ "trail",      a_trail      },
+	{ "hop",        a_hop        },
 	{ "link",       a_link       },
 	{ "tabstep",    a_tabstep    },
 	{ "monitor",    a_monitor    },

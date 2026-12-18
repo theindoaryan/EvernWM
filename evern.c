@@ -230,7 +230,7 @@ inview(const struct client *c)
 }
 
 /* Clamp the viewport near the windows' bounding box so scrolling can't lose
- * them; branch_reach is the percentage of a screen of windows kept in view. */
+ * them; glide_reach is the percentage of a screen of windows kept in view. */
 void
 clampview(const struct monitor *m, int *x, int *y)
 {
@@ -250,10 +250,10 @@ clampview(const struct monitor *m, int *x, int *y)
 	if (!any)
 		return;
 	viewsize(m, &vw, &vh);
-	lx = x0 - vw * (100 - cfg.branch_reach) / 100;
-	hx = x1 - vw * cfg.branch_reach / 100;
-	ly = y0 - vh * (100 - cfg.branch_reach) / 100;
-	hy = y1 - vh * cfg.branch_reach / 100;
+	lx = x0 - vw * (100 - cfg.glide_reach) / 100;
+	hx = x1 - vw * cfg.glide_reach / 100;
+	ly = y0 - vh * (100 - cfg.glide_reach) / 100;
+	hy = y1 - vh * cfg.glide_reach / 100;
 	*x = clampi(*x, lx, hx > lx ? hx : lx);
 	*y = clampi(*y, ly, hy > ly ? hy : ly);
 }
