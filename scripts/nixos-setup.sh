@@ -84,7 +84,7 @@ build() {
     rm -rf "$stage"
     bmake PREFIX="$PREFIX" DESTDIR="$stage" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib" install
     mkdir -p "$PREFIX"
-    cp -R "$stage$PREFIX/." "$PREFIX/"
+    cp -Rf "$stage$PREFIX/." "$PREFIX/"
 
     # EVERN_RPATH_ALL: lld leaves out Nix's library paths, so give every
     # installed binary the /nix/store directory of each library it cannot find.
