@@ -21,8 +21,6 @@
 #define SIDE   0x113
 #define EXTRA  0x114
 
-#define DBL    0x80000000u   /* modifier flag in a key row: fire on double tap */
-
 struct key   { uint32_t mod; const char *key, *action, *arg; };
 struct mouse { uint32_t mod, button; const char *action, *arg; };
 struct desk  { uint32_t button; const char *tap; };
@@ -34,8 +32,6 @@ typedef void (*bindfn)(void *, uint32_t, uint32_t, uint32_t);
 struct bind {
 	actionfn fn;
 	const char *arg;
-	bool dbl, armed;
-	uint32_t last;
 };
 
 static void
@@ -43,17 +39,10 @@ keyhandler(void *data, uint32_t time, uint32_t value, uint32_t state)
 {
 	struct bind *b = data;
 
+	(void)time;
 	(void)value;
 	if (state != WL_KEYBOARD_KEY_STATE_PRESSED)
 		return;
-	if (b->dbl) {   /* double tap: fires on a second press within 500 ms */
-		if (!b->armed || time - b->last > 500) {
-			b->armed = true;
-			b->last = time;
-			return;
-		}
-		b->armed = false;
-	}
 	b->fn(b->arg);
 }
 
@@ -70,8 +59,8 @@ buttonhandler(void *data, uint32_t time, uint32_t value, uint32_t state)
 		drag_end();
 }
 
-/* Plain button on the empty desktop: a drag grabs the plane (and lets it glide
- * on release), a tap runs the action, if any. */
+/* Plain button on the empty desktop: a drag grabs the plane (it coasts on
+ * release), a tap runs the action, if any. */
 static void
 deskhandler(void *data, uint32_t time, uint32_t value, uint32_t state)
 {
@@ -83,14 +72,13 @@ deskhandler(void *data, uint32_t time, uint32_t value, uint32_t state)
 static void
 wheelhandler(void *data, uint32_t time, uint32_t axis, int32_t v120)
 {
-	(void)data;
 	(void)time;
-	wheel_apply("zoom", axis, v120);
+	wheel_apply((const char *)data, axis, v120);
 }
 
 static void
 addbind(int type, uint32_t mod, uint32_t value, bindfn h,
-    const char *action, const char *arg, bool dbl)
+    const char *action, const char *arg)
 {
 	const struct action *act = NULL;
 	struct bind *b;
@@ -104,7 +92,6 @@ addbind(int type, uint32_t mod, uint32_t value, bindfn h,
 		die("out of memory");
 	b->fn = act ? act->fn : NULL;
 	b->arg = arg;
-	b->dbl = dbl;
 	if (swc_add_binding(type, mod, value, h, b) < 0)
 		warn("swc refused a binding (%s)", action ? action : "desktop");
 }
@@ -146,24 +133,24 @@ config_apply(void)
 	size_t i;
 
 	for (i = 0; i < LEN(keys); i++) {
-		mod = keys[i].mod & ~DBL;
+		mod = keys[i].mod;
 		sym = keysym(keys[i].key, &mod);
 		if (!sym) {
 			warn("config.h: unknown key \"%s\"", keys[i].key);
 			continue;
 		}
 		addbind(SWC_BINDING_KEY, mod, sym, keyhandler, keys[i].action,
-		    keys[i].arg, keys[i].mod & DBL);
+		    keys[i].arg);
 	}
 	for (i = 0; i < LEN(mice); i++)
 		addbind(SWC_BINDING_BUTTON, mice[i].mod, mice[i].button,
-		    buttonhandler, mice[i].action, mice[i].arg, false);
+		    buttonhandler, mice[i].action, mice[i].arg);
 	for (i = 0; i < LEN(desks); i++)
 		addbind(SWC_BINDING_BUTTON, 0, desks[i].button, deskhandler,
-		    desks[i].tap, NULL, false);
+		    desks[i].tap, NULL);
 	for (i = 0; i < LEN(wheels); i++)
-		if (swc_add_axis_binding(wheels[i], 0, wheelhandler, NULL) < 0 ||
-		    swc_add_axis_binding(wheels[i], 1, wheelhandler, NULL) < 0)
+		if (swc_add_axis_binding(wheels[i].mod, 0, wheelhandler, (void *)wheels[i].kind) < 0 ||
+		    swc_add_axis_binding(wheels[i].mod, 1, wheelhandler, (void *)wheels[i].kind) < 0)
 			warn("swc refused a wheel binding");
 
 	for (i = 0; autostart[i]; i++)

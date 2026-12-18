@@ -1,10 +1,9 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
 /* Evern - evern.h: shared types and the few globals.
  *
- * The desktop is one unbounded plane. Each window has a rectangle in plane
- * ("world") units, and each monitor shows the plane through a viewport (an
- * origin plus a zoom percentage). Nothing is tiled: windows stay where they
- * are put, and the viewport is scrolled and zoomed to reach them. */
+ * The desktop is one unbounded plane. Windows have a rectangle in plane
+ * ("world") units; each monitor shows it through a viewport (origin plus zoom
+ * percentage). Nothing is tiled. */
 #ifndef EVERN_H
 #define EVERN_H
 
@@ -19,6 +18,7 @@
 
 #define ZOOM_MIN  25
 #define ZOOM_MAX  400
+#define MAXOV     48        /* windows shown in an overview */
 
 struct monitor;
 
@@ -33,11 +33,8 @@ struct client {
 	bool native;            /* dialog: keeps its own position */
 	bool haslast;           /* last rectangle sent to swc */
 	bool picker;            /* the resize picker: never managed */
-	bool gliding;           /* thrown: moving on its release velocity */
+	bool pushed;            /* thrown: moving on its release velocity */
 	double fpx, fpy, gvx, gvy;  /* exact position and velocity while thrown */
-	bool wet;               /* lagging behind its position (glide.c) */
-	double sx, sy, dx, dy, dvx, dvy;  /* nominal, drawn, drawn velocity */
-	double ox, oy;          /* how far behind its nominal position it is drawn, screen px */
 	struct swc_rectangle last;
 };
 
@@ -48,7 +45,7 @@ struct monitor {
 	int vx, vy;             /* world coordinate at the screen's top-left */
 	int tx, ty;             /* where the viewport is easing to */
 	int zoom;               /* percent, 100 = actual size */
-	/* gliding: the plane keeps moving after release */
+	/* the plane keeps moving after release */
 	double px, py;          /* exact viewport position during animation */
 	double dvx, dvy;        /* velocity, plane units per second */
 	bool flow, chase;       /* animating: easing to (tx, ty) instead of coasting */
@@ -61,10 +58,11 @@ struct cfg {
 	uint32_t cursor, cursor_edge;
 	int inner_w, outer_w, gap;
 	int zoom_pct, open_pct;
-	int glide_drag;        /* ms for the plane's speed to fall to a third */
-	int glide_swirl;       /* percent: strength of the sway on windows */
-	int glide_max;         /* px/s ceiling */
-	int glide_reach;       /* percent of a screen of windows kept in view */
+	int branch_drag;       /* ms for the plane's speed to fall to a third */
+	int branch_max;        /* px/s ceiling */
+	int branch_reach;      /* percent of a screen of windows kept in view */
+	uint32_t branch_link, branch_tab;   /* the branches Evern draws, and your tab rings */
+	uint32_t branch_veil;               /* tint over the desktop in an overview, 0xAARRGGBB */
 	int cursor_size;
 	int cursor_force;       /* 1: the Plan 9 pointer everywhere, 0: let clients choose */
 	char font[64];          /* pango name for the menu, e.g. "Spleen 12" */
@@ -91,6 +89,7 @@ void arrange(struct monitor *m);
 void arrangeall(void);
 void focus(struct client *c);
 void viewsize(const struct monitor *m, int *w, int *h);
+void client_rect(const struct client *c, struct swc_rectangle *r);
 bool inview(const struct client *c);
 void place(struct client *c);
 int w2s(int v, int origin, int zoom);
@@ -103,14 +102,19 @@ bool pick_claim(struct client *c);
 bool pick_active(void);
 void pick_open(void);
 
-/* ---- glide.c: inertia and window lag ---- */
+/* ---- branch.c: moving the viewport (coasting, easing) and pushed windows ---- */
 uint64_t nowms(void);
-bool gliding(void);
-void glide_kick(void);
-void glide_stop(struct monitor *m);
-void glide_fling(struct monitor *m, double vx, double vy);
-void glide_throw(struct client *c, double vx, double vy);
-void glide_to(struct monitor *m, int x, int y);
+bool moving(void);
+void branch_kick(void);
+void branch_stop(struct monitor *m);
+void branch_fling(struct monitor *m, double vx, double vy);
+void branch_throw(struct client *c, double vx, double vy);
+void branch_to(struct monitor *m, int x, int y);
+void branch_zoom(struct monitor *m, int z);
+void branch_center(struct client *c);     /* ease the view onto a window */
+void branch_focus(struct client *c);      /* focus it, then center on it */
+void branch_view(struct monitor *m, int zoom, int vx, int vy);   /* jump, no easing */
+void branch_fit(struct client **cl, int n, bool jump);   /* zoom out and move to frame these windows */
 
 /* ---- commands.c: the actions ---- */
 const struct action *findaction(const char *name);
@@ -134,7 +138,16 @@ void config_apply(void);
 /* ---- cursor.c: the Plan 9 style cursor ---- */
 void cursor_install(void);
 
-/* ---- menu.c: run prompt and resize picker ---- */
+/* ---- menu.c: run prompt and the overlay client (picker, branches, tabs) ---- */
 void menu_run(void);
+void branch_open(void);     /* Shift+Mouse1: windows and their branches, on the desktop */
+void link_open(void);       /* Shift+Mouse2: link windows into tabs */
+void strip_open(struct client **cl, int n, int cur, int tab, int ntabs);
+
+/* ---- tabs.c: window links, tabs and the branch graph ---- */
+void tabs_forget(struct client *c);
+bool tabs_toggle(struct client *a, struct client *b);
+size_t tabs_dump(struct client **cl, int n, bool autolinks, char *out, size_t len);
+void tabs_step(int dir);
 
 #endif

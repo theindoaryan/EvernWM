@@ -1,0 +1,70 @@
+.Dd December 2026
+.Dt EVERN-LINKING 7
+.Os
+.Sh NAME
+.Nm evern-linking
+.Nd grouping windows into tabs on Evern's infinite desktop
+.Sh DESCRIPTION
+Linking is part of branching (see
+.Xr evern-branching 7 ) ,
+used only to treat the infinite desktop as a workspace as well.
+You link windows into a ring; a ring of linked windows is a tab.
+Windows keep their places on the plane; nothing moves when you link them.
+.Sh LINKING
+Shift+Mouse2 (or Super+Shift+grave) opens the same overview as the branches
+do, with no branches drawn.
+Click a window, then another, to link them.
+Click the same pair again to unlink them.
+A window joined to a tab by a link is in that tab.
+A ring is drawn through the windows of each tab, and each of its windows wears
+the tab's number.
+Esc or a right click closes linking.
+.Pp
+The limits are four tabs at once, labelled 1 to 4 in the order they were made,
+and eight windows in a tab.
+A link that would make a fifth tab, or a ninth window, is ignored.
+Links join tabs: linking a window of one tab to a window of another makes them
+one tab.
+Links are kept in memory only, and a window's links go when it closes.
+.Sh MOVING BETWEEN TABS
+Shift+wheel steps to the next or previous tab.
+Super+] and Super+[ do the same from the keyboard.
+The view eases and zooms to frame the tab, the window you used last in it is
+focused, and a small floating window, the strip, lists the tab's apps:
+.Bd -literal -offset indent
+tab 2 of 3
+1  term   2  edit   3  files
+.Ed
+.Pp
+The strip is in the same earth palette as everything else.
+Click an app in it to focus that app.
+It closes by itself after three seconds, and opening an overview closes it.
+From a window that is in no tab, the first step goes to tab 1 (or the last
+tab, going back).
+.Sh CONFIGURATION
+In
+.Pa config.h :
+the
+.Va wheels
+table sets the wheel modifiers (Shift for tabs, Super+Ctrl for zoom), the
+.Va mice
+table sets Shift+Mouse2, and
+.Va branch_tab
+is the color of the rings.
+The actions are
+.Ic link
+and
+.Ic tabstep ,
+whose argument is
+.Dq next
+or
+.Dq prev .
+.Pp
+Shift+click is taken by Evern wherever the pointer is, so a program does not
+see it.
+Change the modifier in the
+.Va mice
+table if you need Shift+click in your programs.
+.Sh SEE ALSO
+.Xr evern 1 ,
+.Xr evern-branching 7

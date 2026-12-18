@@ -56,27 +56,6 @@ a_quit(const char *arg)
 
 /* ---- the viewport ---- */
 
-/* Zoom about the screen center, resizing and moving windows to match.
- * neuswc can't scale a buffer a client has already drawn. */
-static void
-setzoom(struct monitor *m, int z)
-{
-	int cx, cy, vw, vh;
-
-	z = clampi(z, ZOOM_MIN, ZOOM_MAX);
-	if (!m || z == m->zoom)
-		return;
-	viewsize(m, &vw, &vh);
-	cx = m->vx + vw / 2;
-	cy = m->vy + vh / 2;
-	m->zoom = z;
-	viewsize(m, &vw, &vh);
-	glide_stop(m);
-	m->vx = m->tx = cx - vw / 2;
-	m->vy = m->ty = cy - vh / 2;
-	arrange(m);
-}
-
 static void
 a_zoom(const char *arg)
 {
@@ -98,96 +77,15 @@ a_zoom(const char *arg)
 	} else {
 		return;
 	}
-	setzoom(selmon, z);
+	branch_zoom(selmon, z);
 }
 
 /* Center the viewport on the focused window. */
 static void
 a_center(const char *arg)
 {
-	int vw, vh;
-
 	(void)arg;
-	if (!sel || !sel->mon)
-		return;
-	viewsize(sel->mon, &vw, &vh);
-	glide_to(sel->mon, sel->wx + sel->ww / 2 - vw / 2,
-	    sel->wy + sel->wh / 2 - vh / 2);
-}
-
-/* overview: zoom out until every window fits */
-static struct {
-	bool on;
-	struct monitor *m;
-	struct client *from;
-	int vx, vy, zoom;
-} ov;
-
-static void
-a_overview(const char *arg)
-{
-	struct monitor *m = selmon;
-	struct client *c;
-	int x0 = 0, y0 = 0, x1 = 0, y1 = 0, vw, vh, z;
-	bool any = false;
-
-	(void)arg;
-	if (ov.on) {
-		m = ov.m;
-		ov.on = false;
-		if (!m)
-			return;
-		if (sel && sel != ov.from && sel->mon == m) {
-			setzoom(m, 100);
-			a_center(NULL);
-		} else {
-			setzoom(m, ov.zoom);
-			glide_to(m, ov.vx, ov.vy);
-		}
-		return;
-	}
-	if (!m)
-		return;
-	for (c = clients; c; c = c->next) {
-		if (c->mon != m || c->native || c->picker)
-			continue;
-		if (!any || c->wx < x0) x0 = c->wx;
-		if (!any || c->wy < y0) y0 = c->wy;
-		if (!any || c->wx + c->ww > x1) x1 = c->wx + c->ww;
-		if (!any || c->wy + c->wh > y1) y1 = c->wy + c->wh;
-		any = true;
-	}
-	if (!any)
-		return;
-	ov.on = true;
-	ov.m = m;
-	ov.from = sel;
-	ov.vx = m->vx;
-	ov.vy = m->vy;
-	ov.zoom = m->zoom;
-	x0 -= 40; y0 -= 40; x1 += 40; y1 += 40;
-	z = (int)m->scr->geometry.width * 100 / (x1 - x0);
-	if ((int)m->scr->geometry.height * 100 / (y1 - y0) < z)
-		z = (int)m->scr->geometry.height * 100 / (y1 - y0);
-	setzoom(m, clampi(z, ZOOM_MIN, 100));
-	viewsize(m, &vw, &vh);
-	glide_to(m, (x0 + x1) / 2 - vw / 2, (y0 + y1) / 2 - vh / 2);
-}
-
-/* home: viewport to the plane origin at 100% zoom */
-static void
-a_home(const char *arg)
-{
-	struct monitor *m = selmon;
-	int vw, vh;
-
-	(void)arg;
-	if (!m)
-		return;
-	ov.on = false;
-	setzoom(m, 100);
-	viewsize(m, &vw, &vh);
-	glide_to(m, -vw / 2, -vh / 2);
+	branch_center(sel);
 }
 
 /* ---- focus ---- */
@@ -227,7 +125,7 @@ a_focus(const char *arg)
 		return;
 	focus(c);
 	if (!inview(c))
-		a_center(NULL);
+		branch_center(c);
 }
 
 /* ---- window state ---- */
@@ -240,30 +138,6 @@ a_fullscreen(const char *arg)
 		return;
 	sel->fullscreen = !sel->fullscreen;
 	applyframes(sel);
-	arrange(sel->mon);
-}
-
-static void
-a_move_by(const char *arg)
-{
-	int dx = 0, dy = 0;
-
-	if (!sel || !arg || sscanf(arg, "%d %d", &dx, &dy) != 2 || sel->fullscreen)
-		return;
-	sel->wx += dx * 100 / sel->mon->zoom;
-	sel->wy += dy * 100 / sel->mon->zoom;
-	arrange(sel->mon);
-}
-
-static void
-a_size_by(const char *arg)
-{
-	int dw = 0, dh = 0;
-
-	if (!sel || !arg || sscanf(arg, "%d %d", &dw, &dh) != 2 || sel->fullscreen)
-		return;
-	sel->ww = clampi(sel->ww + dw * 100 / sel->mon->zoom, 120, 1 << 16);
-	sel->wh = clampi(sel->wh + dh * 100 / sel->mon->zoom, 90, 1 << 16);
 	arrange(sel->mon);
 }
 
@@ -328,22 +202,43 @@ a_resize(const char *arg)
 	drag_begin(DRAG_SIZE);
 }
 
-/* glide left|right|up|down: kick the plane that way; it keeps coasting. */
+/* push left|right|up|down: throw the focused window; it slides to a stop. */
 static void
-a_glide(const char *arg)
+a_push(const char *arg)
 {
-	double v = cfg.glide_max / 2.0;
+	double v = cfg.branch_max / 2.0;
 
-	if (!selmon || !arg)
+	if (!sel || !sel->mon || sel->fullscreen || !arg)
 		return;
 	if (is(arg, "left"))
-		glide_fling(selmon, -v, 0);
+		branch_throw(sel, -v, 0);
 	else if (is(arg, "right"))
-		glide_fling(selmon, v, 0);
+		branch_throw(sel, v, 0);
 	else if (is(arg, "up"))
-		glide_fling(selmon, 0, -v);
+		branch_throw(sel, 0, -v);
 	else if (is(arg, "down"))
-		glide_fling(selmon, 0, v);
+		branch_throw(sel, 0, v);
+}
+
+static void
+a_branch(const char *arg)
+{
+	(void)arg;
+	branch_open();
+}
+
+static void
+a_link(const char *arg)
+{
+	(void)arg;
+	link_open();
+}
+
+/* tabstep next|prev: fly to the next or previous tab */
+static void
+a_tabstep(const char *arg)
+{
+	tabs_step(arg && is(arg, "prev") ? -1 : 1);
 }
 
 /* Wheel zoom. Wheel up is negative; one notch is 120 units. */
@@ -355,6 +250,8 @@ wheel_apply(const char *kind, uint32_t axis, int32_t v120)
 		return;
 	if (is(kind, "zoom"))
 		a_zoom(v120 < 0 ? "in" : "out");
+	else if (is(kind, "tabs"))
+		a_tabstep(v120 < 0 ? "prev" : "next");
 }
 
 /* ---- action table: the names config.h can use ---- */
@@ -369,15 +266,14 @@ static const struct action actions[] = {
 	{ "fullscreen", a_fullscreen },
 	{ "zoom",       a_zoom       },
 	{ "center",     a_center     },
-	{ "overview",   a_overview   },
-	{ "home",       a_home       },
-	{ "move_by",    a_move_by    },
-	{ "size_by",    a_size_by    },
+	{ "branch",     a_branch     },
+	{ "link",       a_link       },
+	{ "tabstep",    a_tabstep    },
 	{ "monitor",    a_monitor    },
 	{ "send",       a_send       },
 	{ "move",       a_move       },
 	{ "resize",     a_resize     },
-	{ "glide",     a_glide     },
+	{ "push",       a_push       },
 };
 
 const struct action *

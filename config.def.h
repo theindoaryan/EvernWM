@@ -1,14 +1,10 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
 /* Evern - config.def.h: the configuration, compiled in.
  *
- * "make" copies this file to config.h if there is none. Edit config.h, then
- * rebuild and restart:  bmake && doas bmake install
- *
- * Colors are 0xRRGGBB. Key names are xkb keysym names (Return, Tab, comma,
- * XF86AudioMute ...). MOD, ALT, CTRL and SHIFT combine with |.
- * Actions are the names listed in commands.c;
- * the last field is the optional argument. Add DBL to a key's modifiers to
- * make it fire on a double tap (second press within 500 ms). */
+ * "make" copies this to config.h if there is none; edit that, rebuild and
+ * restart (bmake && doas bmake install). Colors are 0xRRGGBB, keys are xkb
+ * keysym names, MOD/ALT/CTRL/SHIFT combine with |, actions are listed in
+ * commands.c and the last field is the optional argument. */
 
 /* ---- palette: flat Plan 9 earth ---- */
 #define RIOBACK  0x9b8271
@@ -19,6 +15,7 @@
 #define INK      0x5d534a
 #define MENUHI   0x3d5e3d
 #define MENUHTXT 0xecf1e9
+#define TWIG     0xb5a58f      /* branches: muted, plain */
 
 #define MOD   SWC_MOD_LOGO      /* Super */
 #define ALT   SWC_MOD_ALT
@@ -52,11 +49,13 @@ static const struct cfg cfgdef = {
 	.open_pct = 60,         /* new windows open at this % of the screen */
 	.gap = 12,              /* edge gap for maximize and halves */
 
-	/* gliding */
-	.glide_drag = 650,     /* ms for the speed to fall to a third (150 stiff, 1500 slippery) */
-	.glide_swirl = 100,    /* percent: sway strength on windows (0 = none) */
-	.glide_max = 6000,     /* speed limit, px/s */
-	.glide_reach = 70,     /* %: how much of a screen of windows stays in view */
+	/* branching: the plane coasts after a drag, windows slide after a push */
+	.branch_drag = 650,    /* ms for the speed to fall to a third (150 stiff, 1500 slippery) */
+	.branch_max = 6000,    /* speed limit, px/s */
+	.branch_reach = 70,    /* %: how much of a screen of windows stays in view */
+	.branch_link = TWIG,   /* branch overview: the links Evern draws between windows */
+	.branch_tab = LTITLE,  /* your tab rings */
+	.branch_veil = 0x28f5efe5,   /* tint over the desktop in an overview; 0xAARRGGBB, alpha 0 = none, ff = solid */
 };
 
 /* run once, when Evern starts */
@@ -78,27 +77,23 @@ static const struct key keys[] = {
 	{ MOD,                  "f",      "fullscreen", NULL },
 	{ MOD,                  "Tab",    "focus", "next" },
 	{ MOD | ALT,            "Tab",    "focus", "prev" },
-	{ MOD | CTRL,           "Left",   "move_by", "-40 0" },
-	{ MOD | CTRL,           "Right",  "move_by", "40 0" },
-	{ MOD | CTRL,           "Up",     "move_by", "0 -40" },
-	{ MOD | CTRL,           "Down",   "move_by", "0 40" },
-	{ MOD | CTRL | SHIFT,   "Left",   "size_by", "-40 0" },
-	{ MOD | CTRL | SHIFT,   "Right",  "size_by", "40 0" },
-	{ MOD | CTRL | SHIFT,   "Up",     "size_by", "0 -40" },
-	{ MOD | CTRL | SHIFT,   "Down",   "size_by", "0 40" },
 
-	/* the viewport: gliding, zoom */
-	{ MOD | ALT,            "Left",   "glide", "left" },
-	{ MOD | ALT,            "Right",  "glide", "right" },
-	{ MOD | ALT,            "Up",     "glide", "up" },
-	{ MOD | ALT,            "Down",   "glide", "down" },
+	/* push the focused window across the plane */
+	{ MOD | ALT,            "Left",   "push", "left" },
+	{ MOD | ALT,            "Right",  "push", "right" },
+	{ MOD | ALT,            "Up",     "push", "up" },
+	{ MOD | ALT,            "Down",   "push", "down" },
+
+	/* the viewport: zoom, branches and tabs */
 	{ MOD,                  "equal",  "zoom", "in" },
 	{ MOD | SHIFT,          "plus",   "zoom", "in" },
 	{ MOD,                  "minus",  "zoom", "out" },
 	{ MOD,                  "0",      "zoom", "reset" },
 	{ MOD,                  "c",      "center",   NULL },   /* center on the focused window */
-	{ MOD,                  "grave",  "overview", NULL },   /* overview; press again to fly to the selected window */
-	{ MOD,                  "BackSpace", "home",  NULL },   /* viewport to the origin */
+	{ MOD,                  "grave",  "branch",  NULL },   /* every window, joined by branches */
+	{ MOD | SHIFT,          "grave",  "link",    NULL },   /* link windows into tabs */
+	{ MOD,                  "bracketright", "tabstep", "next" },   /* next tab */
+	{ MOD,                  "bracketleft",  "tabstep", "prev" },   /* previous tab */
 
 	/* monitors */
 	{ MOD,                  "comma",   "monitor", "prev" },
@@ -116,19 +111,24 @@ static const struct key keys[] = {
 	*/
 };
 
-/* mouse buttons (rio style): LEFT, MIDDLE, RIGHT, SIDE, EXTRA */
+/* mouse buttons (rio numbering: 1 LEFT, 2 MIDDLE, 3 RIGHT; also SIDE, EXTRA) */
 static const struct mouse mice[] = {
 	{ MOD, LEFT,  "move",   NULL },   /* drag a window; release while moving to throw it */
 	{ MOD, RIGHT, "resize", NULL },   /* pull the window's nearest corner */
+	{ SHIFT, LEFT,   "branch", NULL },  /* mouse 1 (rio numbering): windows and their branches */
+	{ SHIFT, MIDDLE, "link",   NULL },  /* mouse 2: link windows into tabs */
 };
 
-/* empty desktop: a drag grabs the plane and it glides on release; a tap
+/* empty desktop: a drag grabs the plane and it coasts on release; a tap
  * without moving runs the action */
 static const struct desk desks[] = {
 	{ LEFT,   NULL },
 	{ RIGHT,  "run" },
-	{ MIDDLE, "overview" },
+	{ MIDDLE, "branch" },
 };
 
-/* modifiers for wheel-zoom */
-static const uint32_t wheels[] = { MOD | CTRL };
+/* the wheel: zoom, or step through the tabs (Shift+wheel) */
+static const struct { uint32_t mod; const char *kind; } wheels[] = {
+	{ MOD | CTRL, "zoom" },
+	{ SHIFT,      "tabs" },
+};

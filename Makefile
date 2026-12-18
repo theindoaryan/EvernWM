@@ -25,7 +25,7 @@ CPPFLAGS = -D_POSIX_C_SOURCE=200809L -DVERSION=\"${VERSION}\" ${FEATURES}
 CFLAGS   = -std=c99 -pedantic -Wall -Wextra -Os `pkg-config --cflags ${PKGS}`
 LDFLAGS  = ${LLVMFLAGS} `pkg-config --libs ${PKGS}`
 
-SRC = evern.c commands.c config.c cursor.c drag.c glide.c menu.c util.c
+SRC = evern.c commands.c config.c cursor.c drag.c branch.c tabs.c menu.c util.c
 OBJ = ${SRC:.c=.o}
 
 XDGXML != pkg-config --variable=pkgdatadir wayland-protocols
@@ -43,7 +43,7 @@ xdg-shell-protocol.c:
 	wayland-scanner private-code ${XDGXML} $@
 
 evernpick: evernpick.c spleen16.h xdg-shell-client-protocol.h xdg-shell-protocol.c
-	${CC} ${CPPFLAGS} -std=c99 -Wall -Wextra -Os ${PICKCFLAGS} -I. -o $@ evernpick.c xdg-shell-protocol.c ${PICKLIBS} ${LLVMFLAGS}
+	${CC} ${CPPFLAGS} -std=c99 -Wall -Wextra -Os ${PICKCFLAGS} -I. -o $@ evernpick.c xdg-shell-protocol.c ${PICKLIBS} -lm ${LLVMFLAGS}
 
 .c.o:
 	${CC} ${CPPFLAGS} ${CFLAGS} -c $<
@@ -69,16 +69,19 @@ install: all
 	cp -f evern-fonts.conf ${DESTDIR}/etc/fonts/conf.d/99-evern-spleen.conf
 	chmod 644 ${DESTDIR}/etc/fonts/conf.d/99-evern-spleen.conf
 	-fc-cache -f
-	mkdir -p ${DESTDIR}${MANPREFIX}/man1
+	mkdir -p ${DESTDIR}${MANPREFIX}/man1 ${DESTDIR}${MANPREFIX}/man7
 	sed "s/VERSION/${VERSION}/g" < evern.1 > ${DESTDIR}${MANPREFIX}/man1/evern.1
-	chmod 644 ${DESTDIR}${MANPREFIX}/man1/evern.1
+	cp -f evern-branching.7 evern-linking.7 ${DESTDIR}${MANPREFIX}/man7
+	chmod 644 ${DESTDIR}${MANPREFIX}/man1/evern.1 \
+	    ${DESTDIR}${MANPREFIX}/man7/evern-branching.7 ${DESTDIR}${MANPREFIX}/man7/evern-linking.7
 	mkdir -p ${DESTDIR}${SESSIONS}
 	cp -f evern.desktop ${DESTDIR}${SESSIONS}
 	chmod 644 ${DESTDIR}${SESSIONS}/evern.desktop
 
 uninstall:
 	rm -f ${DESTDIR}${PREFIX}/bin/evern ${DESTDIR}${PREFIX}/bin/evernpick
-	rm -f ${DESTDIR}${MANPREFIX}/man1/evern.1
+	rm -f ${DESTDIR}${MANPREFIX}/man1/evern.1 ${DESTDIR}${MANPREFIX}/man7/evern-branching.7 \
+	    ${DESTDIR}${MANPREFIX}/man7/evern-linking.7
 	rm -f ${DESTDIR}${SESSIONS}/evern.desktop
 
 .PHONY: all clean install uninstall

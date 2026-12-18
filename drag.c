@@ -1,15 +1,11 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
-/* Evern - drag.c: mouse move, resize, pan and wheel zoom.
+/* Evern - drag.c: mouse move, resize and pan.
  *
- * If neuswc runs the drag, Evern never learns where the window ended up and
- * has to guess afterwards, which caused jitter. So the drag is done here:
- * while a button is held, an 8 ms timer polls the pointer
- * (swc_cursor_position) and computes where the window, or the whole plane,
- * belongs. Everything is in plane coordinates, so moving the plane while
- * holding a window carries the window along under the pointer.
- *
- * The picker's corner pull reuses this: the pointer is warped to the corner
- * first, and Enter, a click or Esc ends it. */
+ * If neuswc ran the drag, Evern wouldn't know where the window ended up and
+ * would jitter while guessing. So while a button is held an 8 ms timer polls
+ * the pointer (swc_cursor_position) and computes where the window, or the
+ * plane, belongs, in plane coordinates. The picker's corner pull reuses this:
+ * the pointer is warped to the corner first, and Enter, a click or Esc ends it. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -251,7 +247,7 @@ start(int kind, struct client *c, struct monitor *m, int px, int py)
 	nsmp = sidx = 0;
 	sample(px, py);
 	if (kind == DRAG_PAN)       /* grabbing the plane cancels any coasting */
-		glide_stop(m);
+		branch_stop(m);
 	d.kind = kind;
 	d.c = c;
 	d.m = m;
@@ -278,7 +274,7 @@ start(int kind, struct client *c, struct monitor *m, int px, int py)
 		    tick, NULL);
 	if (timer)
 		wl_event_source_timer_update(timer, TICK);
-	glide_kick();
+	branch_kick();
 }
 
 /* Button press with the matching modifiers: start a drag. */
@@ -299,7 +295,7 @@ drag_begin(int kind)
 		if (!c || c->native || c->picker || c->fullscreen)
 			return;
 		focus(c);
-		c->gliding = false;     /* grabbing a window cancels its throw */
+		c->pushed = false;     /* grabbing a window cancels its throw */
 	}
 	start(kind, c, m, px, py);
 }
@@ -312,11 +308,11 @@ drag_end(void)
 	if (d.kind == DRAG_NONE || d.pull)
 		return;
 	uncatch();
-	if (velocity(&vx, &vy)) {   /* released while moving: hand the velocity to glide.c */
+	if (velocity(&vx, &vy)) {   /* released while moving: hand the velocity to branch.c */
 		if (d.kind == DRAG_PAN && d.m)
-			glide_fling(d.m, -vx, -vy);
+			branch_fling(d.m, -vx, -vy);
 		else if (d.kind == DRAG_MOVE && d.c && clientvalid(d.c))
-			glide_throw(d.c, vx, vy);
+			branch_throw(d.c, vx, vy);
 	}
 	d.kind = DRAG_NONE;
 	d.c = NULL;

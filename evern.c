@@ -119,7 +119,7 @@ setgeom(struct client *c, const struct swc_rectangle *r)
 	    c->last.width == r->width && c->last.height == r->height)
 		return;
 #ifdef HAVE_SETPOS
-	/* position-only update (gliding): skip the resize so the client isn't
+	/* position-only update (the plane moving): skip the resize so the client isn't
 	 * reconfigured on every frame */
 	if (c->haslast && c->last.width == r->width && c->last.height == r->height)
 		swc_window_set_position(c->win, r->x, r->y);
@@ -142,13 +142,26 @@ setshown(struct client *c, bool show)
 	}
 }
 
+/* The client's frame rectangle on screen (absolute coordinates). */
+void
+client_rect(const struct client *c, struct swc_rectangle *r)
+{
+	const struct monitor *m = c->mon;
+	struct swc_rectangle g = m->scr->geometry;
+
+	r->x = g.x + w2s(c->wx, m->vx, m->zoom);
+	r->y = g.y + w2s(c->wy, m->vy, m->zoom);
+	r->width = (uint32_t)(c->ww * m->zoom / 100);
+	r->height = (uint32_t)(c->wh * m->zoom / 100);
+}
+
 /* Place a client at its plane rectangle projected onto its monitor. Windows
  * entirely outside the viewport are hidden so swc doesn't composite them. */
 void
 place(struct client *c)
 {
 	const struct monitor *m = c->mon;
-	struct swc_rectangle g, r;
+	struct swc_rectangle g, r, f;
 	int bw, sx, sy, sw, sh;
 	bool show;
 
@@ -163,10 +176,11 @@ place(struct client *c)
 	}
 
 	bw = cfg.inner_w + cfg.outer_w;
-	sx = (int)g.x + w2s(c->wx, m->vx, m->zoom) + (int)lround(c->ox);
-	sy = (int)g.y + w2s(c->wy, m->vy, m->zoom) + (int)lround(c->oy);
-	sw = c->ww * m->zoom / 100;
-	sh = c->wh * m->zoom / 100;
+	client_rect(c, &f);
+	sx = f.x;
+	sy = f.y;
+	sw = (int)f.width;
+	sh = (int)f.height;
 
 	show = sx < (int)g.x + (int)g.width && sx + sw > (int)g.x &&
 	       sy < (int)g.y + (int)g.height && sy + sh > (int)g.y;
@@ -216,7 +230,7 @@ inview(const struct client *c)
 }
 
 /* Clamp the viewport near the windows' bounding box so scrolling can't lose
- * them; glide_reach is the percentage of a screen of windows kept in view. */
+ * them; branch_reach is the percentage of a screen of windows kept in view. */
 void
 clampview(const struct monitor *m, int *x, int *y)
 {
@@ -225,7 +239,7 @@ clampview(const struct monitor *m, int *x, int *y)
 	bool any = false;
 
 	for (c = clients; c; c = c->next) {
-		if (c->mon != m || c->native || c->picker || c->gliding)
+		if (c->mon != m || c->native || c->picker || c->pushed)
 			continue;
 		if (!any || c->wx < x0) x0 = c->wx;
 		if (!any || c->wy < y0) y0 = c->wy;
@@ -236,10 +250,10 @@ clampview(const struct monitor *m, int *x, int *y)
 	if (!any)
 		return;
 	viewsize(m, &vw, &vh);
-	lx = x0 - vw * (100 - cfg.glide_reach) / 100;
-	hx = x1 - vw * cfg.glide_reach / 100;
-	ly = y0 - vh * (100 - cfg.glide_reach) / 100;
-	hy = y1 - vh * cfg.glide_reach / 100;
+	lx = x0 - vw * (100 - cfg.branch_reach) / 100;
+	hx = x1 - vw * cfg.branch_reach / 100;
+	ly = y0 - vh * (100 - cfg.branch_reach) / 100;
+	hy = y1 - vh * cfg.branch_reach / 100;
 	*x = clampi(*x, lx, hx > lx ? hx : lx);
 	*y = clampi(*y, ly, hy > ly ? hy : ly);
 }
@@ -251,7 +265,6 @@ adopt(struct client *c, struct monitor *m)
 	int vw, vh;
 
 	c->mon = m;
-	c->wet = false;         /* the lag offset means nothing across monitors; reset it */
 	viewsize(m, &vw, &vh);
 	c->wx = m->vx + vw / 2 - c->ww / 2;
 	c->wy = m->vy + vh / 2 - c->wh / 2;
@@ -317,6 +330,7 @@ window_destroy(void *data)
 	struct monitor *m = c->mon;
 
 	drag_drop(c);
+	tabs_forget(c);
 	for (pp = &clients; *pp && *pp != c; pp = &(*pp)->next)
 		;
 	if (*pp)
@@ -337,7 +351,7 @@ window_entered(void *data)
 
 	/* Don't focus on enter while windows move under a still pointer: focus,
 	 * frames and restacking feed back into each other and make windows jitter. */
-	if (gliding() || (pick_active() && !c->picker))
+	if (moving() || (pick_active() && !c->picker))
 		return;
 	if (c != sel && c->mon)
 		focus(c);

@@ -1,11 +1,16 @@
 /* MIT License. Copyright (c) 2026 Sajid Vinayak Ramnarine. See LICENSE. */
-/* Evern - menu.c: the run prompt and the resize picker.
+/* Evern - menu.c: the run prompt and the overlays.
  *
- * Evern draws no text itself. The run prompt is bemenu-run with the earth
- * palette; the picker (Super+Shift+Tab, "resize which window?") is the small
- * evernpick client. Its answer comes back over a pipe watched by the event
- * loop, so the compositor never blocks. */
+ * Evern draws no text itself. The run prompt is bemenu-run. The branch
+ * overview, linking, the resize picker and the tab strip are one client,
+ * evernpick: a transparent window over the desktop (or a small one, for the
+ * strip) that draws the branches and rings and reports clicks. Evern writes
+ * the windows' screen rectangles to its stdin and reads its answers from a
+ * pipe in the event loop, so the compositor never blocks. An overview first
+ * zooms the real windows out to fit; closing it puts the view back. */
 #include <errno.h>
+#include <signal.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,14 +22,90 @@
 #include "evern.h"
 #include "util.h"
 
-static struct wl_event_source *src;
-static int rfd = -1;
+enum { OV_PICK, OV_BRANCH, OV_LINK, OV_STRIP };
+
+static struct wl_event_source *src, *stimer;
+static int rfd = -1, inw = -1, mode;   /* answers from the client; updates to it */
+static pid_t ovpid;
 static bool pickwait;            /* spawned, window not seen yet */
-static int pickw, pickh;
-static struct client *pickc[9];
-static int npick;
-static char buf[128];
+static struct swc_rectangle ovr; /* where the client's window goes */
+static struct client *oc[MAXOV]; /* the windows the client was told about */
+static int noc;
+static struct monitor *svm;      /* the view an overview zoomed away from */
+static int svz, svx, svy;
+static bool saved;
+static char buf[256], last[64];
 static size_t blen;
+static char dat[24576];          /* what the client is told */
+
+static void
+put(const char *fmt, ...)
+{
+	size_t at = strlen(dat);
+	va_list ap;
+
+	va_start(ap, fmt);
+	if (at < sizeof(dat))
+		vsnprintf(dat + at, sizeof(dat) - at, fmt, ap);
+	va_end(ap);
+}
+
+/* a box for the client: a window's screen rectangle and a one-line ASCII title */
+static void
+box(int id, int x, int y, int w, int h, const char *title)
+{
+	char t[80], *p;
+
+	snprintf(t, sizeof(t), "%.60s", title && *title ? title : "(untitled)");
+	for (p = t; *p; p++)
+		if (*p < 0x20 || *p > 0x7e)
+			*p = ' ';
+	put("win %d %d %d %d %d %s\n", id, x, y, w, h, t);
+}
+
+/* send dat, closed off with "end", to the client */
+static void
+send(int fd)
+{
+	size_t off = 0, len;
+
+	put("end\n");
+	for (len = strlen(dat); off < len; ) {
+		ssize_t r = write(fd, dat + off, len - off);
+
+		if (r <= 0)
+			break;
+		off += (size_t)r;
+	}
+}
+
+/* put the view back as an overview found it */
+static void
+restore(void)
+{
+	if (saved)
+		branch_view(svm, svz, svx, svy);
+	saved = false;
+}
+
+/* drop the client at once; a late EOF event must not find old state */
+static void
+stop(void)
+{
+	if (src)
+		wl_event_source_remove(src);
+	src = NULL;
+	if (rfd >= 0)
+		close(rfd);
+	if (inw >= 0)
+		close(inw);
+	rfd = inw = -1;
+	if (ovpid > 0)
+		kill(ovpid, SIGTERM);
+	ovpid = 0;
+	pickwait = false;
+	restore();
+}
 
 void
 menu_run(void)
@@ -43,159 +124,263 @@ menu_run(void)
 	spawn_sh(cmd);
 }
 
-/* evernpick wrote a row number: start the corner pull for that window */
+/* fresh branches and rings for the client, after a link changed */
 static void
-finish(void)
+relink(void)
 {
-	int n;
+	if (inw < 0)
+		return;
+	dat[0] = '\0';
+	put("reset\n");
+	tabs_dump(oc, noc, false, dat + strlen(dat), sizeof(dat) - strlen(dat));
+	send(inw);
+}
 
-	wl_event_source_remove(src);
-	src = NULL;
-	pickwait = false;
-	close(rfd);
-	rfd = -1;
-	buf[blen] = '\0';
-	n = atoi(buf);
-	blen = 0;
-	if (n >= 1 && n <= npick && clientvalid(pickc[n - 1]))
-		drag_pull(pickc[n - 1]);
+/* One line from the client. */
+static void
+handle(char *line)
+{
+	int a = 0, b = 0;
+
+	if (sscanf(line, "go %d", &a) == 1) {
+		if (a >= 1 && a <= noc && clientvalid(oc[a - 1])) {
+			restore();
+			mode == OV_PICK ? drag_pull(oc[a - 1]) : branch_focus(oc[a - 1]);
+		}
+	} else if (sscanf(line, "link %d %d", &a, &b) == 2) {
+		if (a >= 1 && a <= noc && b >= 1 && b <= noc &&
+		    clientvalid(oc[a - 1]) && clientvalid(oc[b - 1]))
+			tabs_toggle(oc[a - 1], oc[b - 1]);
+		relink();
+	}
 }
 
 static int
 readable(int fd, uint32_t mask, void *data)
 {
 	ssize_t r;
+	char *nl;
 
 	(void)mask;
 	(void)data;
 	r = read(fd, buf + blen, sizeof(buf) - 1 - blen);
-	if (r > 0) {
-		blen += (size_t)r;
-		if (blen < sizeof(buf) - 1)
-			return 0;
-	} else if (r < 0 && (errno == EAGAIN || errno == EINTR)) {
+	if (r < 0 && (errno == EAGAIN || errno == EINTR))
 		return 0;
+	if (r > 0)
+		blen += (size_t)r;
+	buf[blen] = '\0';
+	while ((nl = strchr(buf, '\n'))) {
+		*nl = '\0';
+		if (mode == OV_PICK)            /* applied once the client is gone */
+			snprintf(last, sizeof(last), "%s", buf);
+		else
+			handle(buf);
+		memmove(buf, nl + 1, strlen(nl + 1) + 1);
 	}
-	finish();   /* EOF: evernpick has exited */
+	blen = strlen(buf) >= sizeof(buf) - 1 ? 0 : strlen(buf);
+	if (r <= 0) {                           /* EOF: the client has exited */
+		ovpid = 0;
+		stop();
+		if (last[0])
+			handle(last);
+		last[0] = '\0';
+	}
 	return 0;
 }
 
+/* A strip does not block anything; the others do. */
 bool
 pick_active(void)
 {
-	return pickwait || src;
+	return (pickwait || src) && mode != OV_STRIP;
 }
 
-/* Called for every new window to check whether it is the picker we just
- * spawned. The picker is centered, gets no frames (it draws its own) and is
- * never managed. */
+/* Called for every new window to check whether it is the client we just
+ * spawned. It gets no frames (it draws its own) and is never managed. */
 bool
 pick_claim(struct client *c)
 {
-	struct swc_rectangle u, r;
-
 	if (!pickwait || !c->mon)
 		return false;
 	pickwait = false;
 	c->native = c->picker = true;
-	u = c->mon->scr->usable_geometry;
-	r.width = (uint32_t)pickw;
-	r.height = (uint32_t)pickh;
-	r.x = u.x + (int32_t)(u.width - r.width) / 2;
-	r.y = u.y + (int32_t)(u.height - r.height) / 2;
-	swc_window_set_geometry(c->win, &r);
+	swc_window_set_geometry(c->win, &ovr);
 	swc_window_show(c->win);
 	return true;
 }
 
-void
-pick_open(void)
+/* Start evernpick on the rectangle ovr; dat is what it shows. */
+static bool
+overlay(int m, int sel0)
 {
-	static const char head[] = "resize which window?";
-	char *argv[32], lab[9][80], num[5][16], col[6][8];
-	struct client *c;
-	int out[2], i, n = 0, tw, sel0 = 0, bw, k = 0;
+	char *argv[24], num[5][16], col[8][8];
+	const uint32_t rgb[8] = { cfg.menu_bg, cfg.menu_fg, cfg.menu_hl, cfg.menu_hlfg,
+	    cfg.frame_inner, cfg.frame_outer, cfg.branch_link, cfg.branch_tab };
+	char veil[9];
+	int in[2], out[2], i, k = 0;
 	pid_t pid;
 
-	if (src || pickwait)
-		return;
-	for (c = stack; c && n < 9; c = c->snext)
-		if (!c->native && !c->picker && !c->fullscreen && c->mon)
-			pickc[n++] = c;
-	npick = n;
-	if (n == 0)
-		return;
-
-	tw = (int)strlen(head);
-	for (i = 0; i < n; i++) {
-		const char *t = pickc[i]->win->title;
-
-		snprintf(lab[i], sizeof(lab[i]), "%d  %.60s", i + 1,
-		    t && *t ? t : "(untitled)");
-		if ((int)strlen(lab[i]) > tw)
-			tw = (int)strlen(lab[i]);
-		if (pickc[i] == sel)
-			sel0 = i;
+	if (pipe(in) < 0)
+		return false;
+	if (pipe(out) < 0) {
+		close(in[0]);
+		close(in[1]);
+		return false;
 	}
-	bw = cfg.inner_w + cfg.outer_w;
-	pickw = tw * 8 + 16 + 2 * bw;
-	pickh = 24 * (n + 1) + 2 * bw;
-	if (selmon && pickw > (int)selmon->scr->usable_geometry.width - 40)
-		pickw = (int)selmon->scr->usable_geometry.width - 40;
-	if (pipe(out) < 0)
-		return;
-
-	snprintf(num[0], 16, "%d", pickw);
-	snprintf(num[1], 16, "%d", pickh);
+	mode = m;
+	snprintf(num[0], 16, "%d", (int)ovr.width);
+	snprintf(num[1], 16, "%d", (int)ovr.height);
 	snprintf(num[2], 16, "%d", sel0);
 	snprintf(num[3], 16, "%d", cfg.inner_w);
 	snprintf(num[4], 16, "%d", cfg.outer_w);
-	snprintf(col[0], 8, "%06x", (unsigned)cfg.menu_bg);
-	snprintf(col[1], 8, "%06x", (unsigned)cfg.menu_fg);
-	snprintf(col[2], 8, "%06x", (unsigned)cfg.menu_hl);
-	snprintf(col[3], 8, "%06x", (unsigned)cfg.menu_hlfg);
-	snprintf(col[4], 8, "%06x", (unsigned)cfg.frame_inner);
-	snprintf(col[5], 8, "%06x", (unsigned)cfg.frame_outer);
+	for (i = 0; i < 8; i++)
+		snprintf(col[i], 8, "%06x", (unsigned)rgb[i]);
+	snprintf(veil, sizeof(veil), "%08x", (unsigned)cfg.branch_veil);
 
-	/* evernpick W H SEL BG FG HL HLFG INNER OUTER INNERW OUTERW HEAD ROW... */
+	/* evernpick MODE W H SEL BG FG HL HLFG INNER OUTER LINK TAB INNERW OUTERW VEIL */
 	argv[k++] = "evernpick";
+	argv[k++] = m == OV_LINK ? "link" : m == OV_STRIP ? "strip" : "go";
 	for (i = 0; i < 3; i++)
 		argv[k++] = num[i];
-	for (i = 0; i < 6; i++)
+	for (i = 0; i < 8; i++)
 		argv[k++] = col[i];
 	argv[k++] = num[3];
 	argv[k++] = num[4];
-	argv[k++] = (char *)head;
-	for (i = 0; i < n; i++)
-		argv[k++] = lab[i];
+	argv[k++] = veil;
 	argv[k] = NULL;
 
 	pid = fork();
 	if (pid < 0) {
 		warn("fork:");
-		close(out[0]);
-		close(out[1]);
-		return;
+		close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+		return false;
 	}
 	if (pid == 0) {
 		childprep();
+		dup2(in[0], 0);
 		dup2(out[1], 1);
-		close(out[0]);
-		close(out[1]);
+		close(in[0]); close(in[1]); close(out[0]); close(out[1]);
 		execvp("evernpick", argv);
 		_exit(1);
 	}
+	close(in[0]);
 	close(out[1]);
+	signal(SIGPIPE, SIG_IGN);       /* the client may exit before it reads everything */
+	send(in[1]);
+	if (m == OV_LINK) {             /* linking sends updates; the others are done */
+		inw = in[1];
+		fcntl(inw, F_SETFD, FD_CLOEXEC);
+		fcntl(inw, F_SETFL, O_NONBLOCK);
+	} else {
+		close(in[1]);
+	}
+	ovpid = pid;
 	pickwait = true;
 	blen = 0;
+	last[0] = '\0';
 	rfd = out[0];
 	fcntl(rfd, F_SETFD, FD_CLOEXEC);
 	fcntl(rfd, F_SETFL, O_NONBLOCK);
 	src = wl_event_loop_add_fd(wl_display_get_event_loop(display), rfd,
 	    WL_EVENT_READABLE, readable, NULL);
-	if (!src) {
-		close(rfd);
-		rfd = -1;
-		pickwait = false;
+	if (!src)
+		stop();
+	return src != NULL;
+}
+
+/* The windows on the current monitor zoomed out to fit, each at its place on
+ * the real desktop; the client draws the branches over them. */
+static void
+map_open(int m, const char *head)
+{
+	struct swc_rectangle r, u;
+	struct client *c;
+	int i, sel0 = 0;
+
+	if (pick_active() || !selmon)
+		return;
+	stop();
+	for (noc = 0, c = stack; c && noc < MAXOV; c = c->snext)
+		if (c->mon == selmon && !c->native && !c->picker && !c->fullscreen)
+			oc[noc++] = c;
+	if (!noc)
+		return;
+	svm = selmon;
+	svz = svm->zoom;
+	svx = svm->vx;
+	svy = svm->vy;
+	saved = true;
+	branch_fit(oc, noc, true);
+	ovr = u = selmon->scr->usable_geometry;
+	dat[0] = '\0';
+	put("head %s\n", head);
+	for (i = 0; i < noc; i++) {
+		client_rect(oc[i], &r);
+		box(i + 1, r.x - u.x, r.y - u.y, (int)r.width, (int)r.height, oc[i]->win->title);
+		if (oc[i] == sel)
+			sel0 = i;
 	}
+	tabs_dump(oc, noc, m == OV_BRANCH, dat + strlen(dat), sizeof(dat) - strlen(dat));
+	if (!overlay(m, sel0))
+		restore();
+}
+
+void
+branch_open(void)
+{
+	map_open(OV_BRANCH, "branches: click a window to go there, Esc closes");
+}
+
+void
+link_open(void)
+{
+	map_open(OV_LINK, "linking: click two windows to link or unlink them, Esc when done");
+}
+
+void
+pick_open(void)
+{
+	map_open(OV_PICK, "resize which window? click one, Esc cancels");
+}
+
+static int
+strip_timeout(void *data)
+{
+	(void)data;
+	if (mode == OV_STRIP)
+		stop();
+	return 0;
+}
+
+/* A small floating window naming the apps in a tab; it closes by itself. */
+void
+strip_open(struct client **cl, int n, int cur, int tab, int ntabs)
+{
+	struct swc_rectangle u;
+	char label[48];
+	int i, x = 8, w, bw = cfg.inner_w + cfg.outer_w;
+
+	if (!selmon || pick_active())
+		return;
+	stop();
+	dat[0] = '\0';
+	put("head tab %d of %d\n", tab, ntabs);
+	for (noc = 0, i = 0; i < n && noc < MAXOV; i++, noc++) {
+		oc[noc] = cl[i];
+		snprintf(label, sizeof(label), "%d  %.20s", i + 1, cl[i]->win->title);
+		w = (int)strlen(label) * 8 + 2 * bw + 16;
+		box(i + 1, x, 40, w, 30, label);
+		x += w + 8;
+	}
+	u = selmon->scr->usable_geometry;
+	ovr.width = (uint32_t)(x + 4);
+	ovr.height = 80;
+	ovr.x = u.x + ((int)u.width - (int)ovr.width) / 2;
+	ovr.y = u.y + 14;
+	if (!overlay(OV_STRIP, cur))
+		return;
+	if (!stimer)
+		stimer = wl_event_loop_add_timer(wl_display_get_event_loop(display), strip_timeout, NULL);
+	if (stimer)
+		wl_event_source_timer_update(stimer, 3000);
 }

@@ -4,7 +4,7 @@ Evern is a plain, minimal Wayland compositor on [neuswc](https://git.sr.ht/~shru
 Evern aims to be small  on purpose, avoiding the architectural bloat/slop Xorg carries. EvernWM is C99, and doesn't pull in extra bloat like Dbus, pipewire etc. 
 
 The desktop is one endless canvas like HevelWM. Windows go where you put them and they float each
-monitor looks at the desktop through a viewport so you glide across and zoom. Every
+monitor looks at the desktop through a viewport so you scroll across, zoom and jump between windows along their branches. Every
 window wears frames similar to Plan9 Rio's colour borders which is  a thin inner border and a wider outer one in pale
 earthy beige tones. It is recolorable though, but that beige-like color is the defaults for now.
 
@@ -40,7 +40,7 @@ Docs (Not currently finished, for now users can just read this manpage) : `man e
 
 Configuration is compiled in, like dwm, I like the idea of editing a config in C just like DWM but I kind of dislike DWM for using X11. The first `bmake` copies `config.def.h` to `config.h`;
 edit that, then `bmake && doas bmake install` and restart Evern. It holds
-colors, frame widths, gliding, keys, mouse, wheel and programs to start with
+colors, frame widths, branching, keys, mouse, wheel and programs to start with
 the session via defaults.
 
 ```c
@@ -56,42 +56,72 @@ There is no reload: change `config.h`, rebuild and restart.
 | Keys | Action |
 | --- | --- |
 | Return / p | terminal / run prompt (bemenu) |
-| Shift+Tab | "resize which window?" picker (from NAIL) |
-| Alt + arrows | **glide**: kick the plane; it keeps going and slows to a stop |
+| Shift+Tab | "resize which window?" picker (from NAIL): click a window on the map |
+| Alt + arrows | **push** the focused window; it slides to a stop |
 | = / - / 0 | zoom in / out / reset |
 | c | center the viewport on the focused window |
-| grave | overview: zoom out to every window; press again to fly to the one you picked |
-| BackSpace | home: back to the plane origin |
+| grave | **branch overview**: every window on the plane, joined by branches |
+| Shift+grave | **linking**: link windows into tabs |
+| ] and [ | next and previous tab |
 | Tab, Alt+Tab | focus next / previous |
-| Ctrl+arrows (+Shift) | move (resize) the window by keyboard |
 | f, Shift+c | fullscreen, close |
 | , . and Shift+, Shift+. | focus / send window to another monitor |
 | Shift+q | quit |
 
-## Gliding
+## Branching
 
-Gliding is the desktop inertia on every window.
+Branching is how you move around the desktop, and linking (below) is how you
+group windows on it. Both have man pages: `man evern-branching` and
+`man evern-linking`.
 
-Mouse is rio styled: You drag the empty desktop with the left button and the plane
-follows the pointer exactly; release while moving and it keeps going, slowing
-to a stop. Windows lag behind their position (big ones more, yes it was intended), sway sideways,
-overshoot slightly and settle exactly on their plane coordinates.
-Super+Left drags a window; release it while moving and it keeps its velocity,
-curving as it goes. Super+Right pulls a window's nearest corner. A tap on the
-empty desktop runs the run prompt (right button) or overview (middle).
-Super+Ctrl+wheel zooms. Hold a window while gliding and it travels with you.
+**Moving.** Mouse is rio styled: drag the empty desktop with the left button and
+the plane follows the pointer exactly; release while moving and it keeps going,
+slowing to a stop. Super+Left drags a window; release it while moving and it is
+pushed: it slides across the plane and stops. Super+Alt+arrows push the focused
+window. Super+Right pulls a window's nearest corner. Super+Ctrl+wheel zooms.
 
-Feel, in `config.h`: `glide_drag` (ms for the speed to fall to a third), `glide_swirl`
-(percent of sideways sway on windows; 0 is a plain glide), `glide_max`.
+**Branch overview** (Shift+Mouse1, Super+grave, or a middle tap on the empty
+desktop). The real windows zoom out to fit and branches are drawn over the
+desktop between them: each window is joined to its nearest neighbours, so the
+plane reads like a tree. Windows you pushed far away are on it too. The branches
+are a little zig-zagged and sway slowly, pinned at both ends, and run behind the
+windows. Click a window and the view eases to it. Esc or a right click puts the
+view back.
+
+## Linking
+
+Linking is part of branching, for treating the infinite desktop as a workspace.
+Shift+Mouse2 (or Super+Shift+grave) opens the same overview with no branches:
+click one window and then another to link them into a ring, click the same pair
+again to unlink. A ring of linked windows is a **tab**, drawn as a thin ring
+with a hub and a dot orbiting it, and each of its windows wears its tab number.
+At most four tabs (1 to 4, in the order you made them), eight windows each.
+
+Shift+wheel (or Super+] and Super+[) steps to the next or previous tab: the view
+eases to frame it and a small Plan 9 styled floating strip lists its apps.
+Click an app in the strip to focus it; it closes by itself after three seconds.
+Links live in memory only; they are gone when Evern quits.
+
+The motion is controlled on purpose: a branch is a few pixels off straight, a
+ring turns at 14 degrees a second (progressive's default), and a link kicks the
+branches once so they settle back like a damped spring.
+
+Feel and colors, in `config.h`: `branch_drag` (ms for the speed to fall to a
+third), `branch_max`, `branch_reach`, `branch_link` (the branches), `branch_tab`
+(your rings) and `branch_veil` (the tint over the desktop in an overview,
+0xAARRGGBB). The overview is drawn by `evernpick` as a window over the desktop,
+so neuswc has to blend its alpha; if it hides the desktop instead, set
+`branch_veil` to a solid color. Shift+click is taken by Evern, so programs do not
+see it; change the modifier in the `mice` table if you need it.
 
 ## Status bar
 -No status bar yet. I am currently developing one but I have to catch up on school anyways. But the Bar will be a separate project you can install on top of Evern or any other Wayland window managers (will be free of wlr-layer-shell btw)
 
 ## Limitations
 
-- Gliding animates at a fixed 60 frames a second.
+- Branching animates at a fixed 60 frames a second.
 - Zoom resizes and repositions windows; it cannot scale what a client has
-  already drawn, and it steps rather than glides.
+  already drawn, and it steps rather than animates.
 
 ## The pointer
 

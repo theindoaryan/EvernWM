@@ -1,0 +1,101 @@
+.Dd December 2026
+.Dt EVERN-BRANCHING 7
+.Os
+.Sh NAME
+.Nm evern-branching
+.Nd moving around Evern's infinite desktop
+.Sh DESCRIPTION
+.Nm evern
+has no workspaces and no tiling.
+The desktop is one unbounded plane, every window sits at its own place on it,
+and the screen is a viewport you move across the plane and zoom.
+Branching is how you move: the viewport coasts and eases, windows can be
+pushed across the plane, and an overview draws the plane's windows joined by
+branches so you can see where everything is and go there.
+.Pp
+Linking, which groups windows into tabs, is described in
+.Xr evern-linking 7 .
+.Sh MOVING
+.Bl -tag -width Ds
+.It Drag the empty desktop
+With the left button.
+The plane follows the pointer exactly.
+Release while moving and it keeps going, slowing to a stop.
+.It Super+Left drag
+Moves a window.
+Release it while moving and it is pushed: it keeps its velocity and slides to
+a stop.
+.It Super+Alt+arrows
+Push the focused window the same way.
+.It Super+Ctrl+wheel
+Zoom.
+Windows are resized to match; Evern cannot scale what a program has already
+drawn.
+.El
+.Sh THE BRANCH OVERVIEW
+Shift+Mouse1 (or Super+grave, or a middle tap on the empty desktop) opens the
+overview.
+The real windows are zoomed out until all of them fit, each at its place on the
+plane, and
+.Nm evernpick
+draws over them:
+.Bl -bullet
+.It
+a branch between each window and its nearest neighbours, which together form a
+tree (a minimum spanning tree over the window centers).
+Branches run behind windows, never across them.
+.It
+a ring for every tab, with its tab number on each window in it.
+.It
+an outline on the focused window and on the one under the pointer.
+.El
+.Pp
+Windows pushed far away are on the overview too.
+Click a window and the view returns to where it was and eases to that window.
+Esc or a right click closes the overview and puts the view back.
+.Sh THE MOTION
+Branches and rings are not still, but the motion is held back on purpose.
+Each branch is a curve a few pixels off the straight line, with a small
+zig-zag and a slow sway, pinned at both ends.
+A ring turns at 14 degrees a second (progressive's default), with a dot
+orbiting it and a hub in the middle that drifts in a small circle.
+When you link or unlink windows the branches and rings are kicked once and
+settle back like a damped spring.
+.Sh CONFIGURATION
+All of it is in
+.Pa config.h ,
+compiled in:
+.Bl -tag -width Ds
+.It Va branch_drag
+Milliseconds for the plane's speed to fall to a third after a release.
+.It Va branch_max
+Speed limit, in pixels a second.
+.It Va branch_reach
+Percentage of a screen of windows that stays in view when scrolling.
+.It Va branch_link
+Color of the branches Evern draws.
+.It Va branch_tab
+Color of your tab rings.
+.It Va branch_veil
+Tint over the desktop while an overview is open, as 0xAARRGGBB.
+Alpha 00 leaves the desktop untouched; ff covers it.
+.El
+.Pp
+Keys and buttons are rows in the
+.Va keys
+and
+.Va mice
+tables: the actions are
+.Ic branch ,
+.Ic link ,
+.Ic tabstep
+and
+.Ic push .
+.Sh SEE ALSO
+.Xr evern 1 ,
+.Xr evern-linking 7
+.Sh BUGS
+The overview needs neuswc to blend a window that has an alpha channel.
+If it hides the desktop instead of tinting it, set
+.Va branch_veil
+to a solid color.

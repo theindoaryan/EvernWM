@@ -125,6 +125,12 @@ doas meson install -C "$BUILD/build-neuswc"
 
 say "building Evern"
 cd "$ROOT"
+# A config.h from an older Evern (gliding, or the first branching) no longer
+# compiles: keep it as config.h.old and start again from config.def.h.
+if [ -f config.h ] && ! grep -q 'branch_veil' config.h; then
+	say "config.h is from an older Evern; saving it as config.h.old"
+	mv config.h config.h.old
+fi
 bmake clean
 bmake
 doas bmake install

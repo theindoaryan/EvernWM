@@ -70,6 +70,12 @@ build() {
     meson install -C "$BUILD/build-neuswc"
 
     say "building Evern"
+    # A config.h from an older Evern (gliding, or the first branching) no longer
+    # compiles: keep it as config.h.old and start again from config.def.h.
+    if [ -f config.h ] && ! grep -q 'branch_veil' config.h; then
+        say "config.h is from an older Evern; saving it as config.h.old"
+        mv config.h config.h.old
+    fi
     bmake clean
     bmake PREFIX="$PREFIX" LLVMFLAGS="-fuse-ld=lld $RTLIB -Wl,-rpath,$PREFIX/lib"
     # /etc is read-only on NixOS, so install into a staging dir and copy only
